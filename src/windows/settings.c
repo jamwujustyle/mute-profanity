@@ -37,6 +37,7 @@ static struct {
     HWND window, tabs, pages[PAGES];
     HFONT font, bold, heading;
     int dpi;
+    SIZE needs;       /* the inside of the window that the controls ask for */
     mute_language language;
     bool busy;        /* a start or stop is under way */
     bool rebuilding;  /* the controls are being replaced: no commands meanwhile */
@@ -631,11 +632,64 @@ static void build(int dpi)
     RECT outer, client;
     GetWindowRect(ui.window, &outer);
     GetClientRect(ui.window, &client);
-    SetWindowPos(ui.window, NULL, 0, 0, content + 2 * margin + (outer.right - outer.left) - client.right,
-                 top.y + (outer.bottom - outer.top) - client.bottom, SWP_NOMOVE | SWP_NOZORDER);
+    ui.needs = (SIZE){content + 2 * margin, top.y};
+    SetWindowPos(ui.window, NULL, 0, 0, ui.needs.cx + (outer.right - outer.left) - client.right,
+                 ui.needs.cy + (outer.bottom - outer.top) - client.bottom, SWP_NOMOVE | SWP_NOZORDER);
     for (size_t index = 0; index < COUNT(old); index++)
         if (old[index])
             DeleteObject(old[index]);
+}
+
+static bool work_area(RECT *area)
+{
+    MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+    if (!GetMonitorInfoW(MonitorFromWindow(ui.window, MONITOR_DEFAULTTONEAREST), &monitor))
+        return false;
+    *area = monitor.rcWork;
+    return true;
+}
+
+/* Build for a scaling. The window is tall: at 150 % it needs more than a
+   1920x1080 screen has beside the taskbar, and Windows would cut the Save
+   button off. On a screen too small for it, the controls are laid out for a
+   smaller scaling instead, so that every one of them stays reachable. */
+static void build_to_fit(int dpi)
+{
+    bool was_rebuilding = ui.rebuilding;
+    ui.rebuilding = true;
+    build(dpi);
+    RECT area;
+    for (int attempt = 0; attempt < 4 && work_area(&area); attempt++) {
+        RECT outer, client;
+        GetWindowRect(ui.window, &outer);
+        GetClientRect(ui.window, &client);
+        int wide = area.right - area.left - ((outer.right - outer.left) - client.right);
+        int high = area.bottom - area.top - ((outer.bottom - outer.top) - client.bottom);
+        if (wide <= 0 || high <= 0 || (ui.needs.cx <= wide && ui.needs.cy <= high))
+            break;
+        int by_width = MulDiv(ui.dpi, wide, ui.needs.cx), by_height = MulDiv(ui.dpi, high, ui.needs.cy);
+        int smaller = (by_width < by_height ? by_width : by_height) - 1;
+        if (smaller >= ui.dpi)
+            smaller = ui.dpi - 1;
+        if (smaller < dpi / 2)
+            break;   /* below half size nothing is readable: leave it cut off */
+        EnumChildWindows(ui.window, destroy_child, 0);
+        memset(ui.pages, 0, sizeof(ui.pages));
+        build(smaller);
+    }
+    ui.rebuilding = was_rebuilding;
+}
+
+/* A new window opens in the middle of its screen, clear of the taskbar. */
+static void centre(void)
+{
+    RECT area, outer;
+    if (!work_area(&area) || !GetWindowRect(ui.window, &outer))
+        return;
+    int x = area.left + ((area.right - area.left) - (outer.right - outer.left)) / 2;
+    int y = area.top + ((area.bottom - area.top) - (outer.bottom - outer.top)) / 2;
+    SetWindowPos(ui.window, NULL, x < area.left ? area.left : x, y < area.top ? area.top : y, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 static void show_page(int chosen)
@@ -658,7 +712,7 @@ static void rebuild(int dpi)
     int page = (int)SendMessageW(ui.tabs, TCM_GETCURSEL, 0, 0);
     EnumChildWindows(ui.window, destroy_child, 0);
     memset(ui.pages, 0, sizeof(ui.pages));
-    build(dpi);
+    build_to_fit(dpi);
     for (size_t index = 0; index < COUNT(FLAGS); index++)
         check(FLAGS[index], flags[index]);
     for (size_t index = 0; index < COUNT(FIELDS); index++) {
@@ -840,7 +894,8 @@ int mute_settings_window(HINSTANCE instance)
         mute_settings_free(&settings);
         return 1;
     }
-    build(mute_window_dpi(ui.window));
+    build_to_fit(mute_window_dpi(ui.window));
+    centre();
     show_settings(&settings);
     mute_settings_free(&settings);
     show_page(0);

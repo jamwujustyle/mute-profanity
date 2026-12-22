@@ -596,25 +596,57 @@ static void test_settings(void)
     CHECK(message_is(MUTE_ID_STATUS, L"The background process is not running. Click Start in background."));
     CHECK(message_is(MUTE_ID_PAUSE, L"Pause 5 min"));
     controls_fit();
+    /* The whole window is on the screen, clear of the taskbar. */
+    RECT work, before_scaling, after_scaling, suggested = {30, 30, 900, 900};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    GetWindowRect(settings_window, &before_scaling);
+    int room_wide = work.right - work.left, room_high = work.bottom - work.top;
+    int wide = before_scaling.right - before_scaling.left, high = before_scaling.bottom - before_scaling.top;
+    printf("  the screen has %d x %d free, the window takes %d x %d\n", room_wide, room_high, wide, high);
+    CHECK(before_scaling.left >= work.left && before_scaling.top >= work.top && before_scaling.right <= work.right
+          && before_scaling.bottom <= work.bottom);
 
     section("settings: another display scaling rebuilds the window and keeps what was typed");
-    RECT before_scaling, after_scaling, suggested = {30, 30, 900, 900};
-    GetWindowRect(settings_window, &before_scaling);
     set_field(MUTE_ID_TEST_WORD, L"kept");
     set_field(MUTE_ID_COOLDOWN, L"17");
     SendMessageW(part(MUTE_ID_BEEP), BM_SETCHECK, BST_CHECKED, 0);
     SendMessageW(part(MUTE_ID_LANGUAGE), CB_SETCURSEL, 2, 0);
     SendMessageW(part(MUTE_ID_TABS), TCM_SETCURFOCUS, 3, 0);
     pump(200);
-    /* The message carries a pointer, so the rectangle has to live in the other program. */
-    RECT *remote = VirtualAllocEx(process, NULL, sizeof(RECT), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    CHECK(remote && WriteProcessMemory(process, remote, &suggested, sizeof(suggested), NULL));
+    /* The message carries a pointer to a rectangle. Windows copies the
+       rectangle from this program to the other one, Wine hands the bare
+       address over: the rectangle is put at one address that both have. */
+    RECT *remote = NULL;
+    for (uintptr_t attempt = 0; attempt < 64 && !remote; attempt++) {
+        /* Far from where either program keeps anything, in steps of the 64 KB that allocations are aligned to. */
+        void *wanted = (void *)((uintptr_t)0x0000004d55000000 + attempt * 0x100000);
+        RECT *here = VirtualAlloc(wanted, sizeof(RECT), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (here && VirtualAllocEx(process, here, sizeof(RECT), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) == here)
+            remote = here;
+        else if (here)
+            VirtualFree(here, 0, MEM_RELEASE);
+    }
+    CHECK(remote != NULL);
     if (remote) {
-        SendMessageW(settings_window, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)remote);
+        *remote = suggested;
+        CHECK(WriteProcessMemory(process, remote, &suggested, sizeof(suggested), NULL));
+        SetLastError(0);
+        LRESULT answer = SendMessageW(settings_window, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)remote);
+        DWORD problem = GetLastError();
         pump(400);
         GetWindowRect(settings_window, &after_scaling);
+        int now_wide = after_scaling.right - after_scaling.left, now_high = after_scaling.bottom - after_scaling.top;
+        printf("  at 150 %% the window is at %ld, %ld and takes %d x %d (answer %ld, error %lu)\n",
+               (long)after_scaling.left, (long)after_scaling.top, now_wide, now_high, (long)answer, (unsigned long)problem);
         CHECK(after_scaling.left == 30 && after_scaling.top == 30);
-        CHECK(after_scaling.right - after_scaling.left > (before_scaling.right - before_scaling.left) * 14 / 10);
+        if (wide * 3 / 2 <= room_wide && high * 3 / 2 <= room_high) {
+            CHECK(now_wide > wide * 14 / 10 && now_high > high * 13 / 10);
+        } else {
+            /* Too large for this screen at 150 %: it has to use the room there is, and no more. */
+            printf("  this screen is too small for the window at 150 %%: it has to fit instead\n");
+            CHECK(now_wide <= room_wide && now_high <= room_high);
+            CHECK(now_high > room_high * 9 / 10 || now_wide > room_wide * 9 / 10);
+        }
         CHECK(message_is(MUTE_ID_TEST_WORD, L"kept") && message_is(MUTE_ID_COOLDOWN, L"17"));
         CHECK(SendMessageW(part(MUTE_ID_BEEP), BM_GETCHECK, 0, 0) == BST_CHECKED);
         CHECK(SendMessageW(part(MUTE_ID_LANGUAGE), CB_GETCURSEL, 0, 0) == 2);
@@ -622,13 +654,15 @@ static void test_settings(void)
         CHECK(message_is(MUTE_ID_SAVE, L"Save") && message_is(MUTE_ID_PAUSE, L"Pause 5 min"));
         controls_fit();
         suggested.left = suggested.top = 20;
+        *remote = suggested;
         WriteProcessMemory(process, remote, &suggested, sizeof(suggested), NULL);
         SendMessageW(settings_window, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)remote);
         pump(400);
         GetWindowRect(settings_window, &after_scaling);
-        CHECK(after_scaling.right - after_scaling.left == before_scaling.right - before_scaling.left
-              && after_scaling.bottom - after_scaling.top == before_scaling.bottom - before_scaling.top);
+        CHECK(after_scaling.left == 20 && after_scaling.top == 20);
+        CHECK(after_scaling.right - after_scaling.left == wide && after_scaling.bottom - after_scaling.top == high);
         VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        VirtualFree(remote, 0, MEM_RELEASE);
     }
     set_field(MUTE_ID_COOLDOWN, L"3");
     SendMessageW(part(MUTE_ID_BEEP), BM_SETCHECK, BST_UNCHECKED, 0);
