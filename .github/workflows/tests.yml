@@ -46,8 +46,13 @@ jobs:
       - name: Compare every answer of the C core with the Python implementation
         run: make compare PYTHON=python
 
+  # On the newest Ubuntu and on the oldest one the downloads are built for.
   c-linux:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install IBus and GTK, their development files and what the checks drive them with
@@ -58,10 +63,12 @@ jobs:
       - name: Build the engine, the command and the settings window
         run: make linux
       - name: Confirm the interface texts are exactly what the generator writes
+        if: matrix.os == 'ubuntu-latest'
         run: |
           /usr/bin/python3 tools/gen-texts.py
           git diff --exit-code -- src/core/texts_data.h
       - name: Check the Python engine in a private IBus session
+        if: matrix.os == 'ubuntu-latest'
         run: tools/test-ibus.sh
       - name: Run the same checks against the C engine
         run: make check-engine

@@ -33,7 +33,9 @@
 Mute is a small guard for your own typing on Windows and Ubuntu GNOME. When you
 start typing a swear word it blocks the key, removes the word where it can and
 covers the screen for a few seconds. No AI, account, API key, subscription,
-network connection or paid service is needed at runtime.
+network connection or paid service is needed at runtime. On Linux it is three
+small C programs: a 340 KB download that holds about 1 MiB of its own memory
+while it waits.
 
 ## What it does
 
@@ -53,6 +55,7 @@ network connection or paid service is needed at runtime.
   anywhere. Only the word being typed is kept in memory.
 - **Shows your progress.** Reactions per day, days without one and your longest
   clean run, stored as dates and numbers only.
+- **Stays small.** See [How light it is](#how-light-it-is).
 
 ## Install
 
@@ -60,26 +63,29 @@ You do not need this repository to use the app. Each
 [release](https://github.com/jamwujustyle/mute-profanity/releases/latest) has
 the downloads, and installing copies the app into your own profile.
 
-**Ubuntu GNOME (46 to 50)**, one line, no sudo:
+**Ubuntu 24.04 or newer with GNOME (46 to 50)**, on x86-64 or ARM64, one line,
+no sudo:
 
 ```bash
 wget -qO- https://github.com/jamwujustyle/mute-profanity/releases/latest/download/install.sh | sh
 ```
 
-It downloads the latest release, checks it against the published checksum and
-installs it for your user in `~/.local/share/mute-profanity`. Filtering stays
-**off** until you run `profanity on` or press Start in Settings. Run the same
-line again to update; `profanity uninstall` removes the app and keeps your
-settings and dictionaries.
+It downloads the latest release for your processor, checks it against the
+published checksum and installs it for your user in
+`~/.local/share/mute-profanity`. Filtering stays **off** until you run
+`profanity on` or press Start in Settings. Run the same line again to update;
+`profanity uninstall` removes the app and keeps your settings and
+dictionaries. Python is not needed.
 
 | To | Run |
 | --- | --- |
 | install and turn the filter on at once | `wget -qO- …/install.sh \| sh -s -- --enable` |
-| install one particular release | `wget -qO- …/install.sh \| sh -s -- --version v0.3.0` |
+| install one particular release | `wget -qO- …/install.sh \| sh -s -- --version v0.4.0` |
 | download and verify without installing | `wget -qO- …/install.sh \| sh -s -- --dry-run` |
 
-If the system libraries are missing, the installer names them and stops:
-`sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ibus-1.0 ibus`.
+The programs use the GTK 3 and IBus libraries that Ubuntu GNOME already has.
+If one is missing, the installer says so and changes nothing:
+`sudo apt install libgtk-3-0 libibus-1.0-5 ibus`.
 
 **Windows 10/11, 64-bit:** download `Mute-Windows-x64.zip` from the same
 release page, extract it and open **Mute.exe**. No Python installation or
@@ -228,14 +234,18 @@ holds dates and numbers only: no word, no application and no time of day.
 
 ## Ubuntu GNOME
 
-For GNOME 46 to 50. The one-line installer above is the usual way. To install
-by hand, extract `Mute-Linux.zip` and run **install-linux.sh**, which installs
-and turns the filter on, or from this folder:
+For Ubuntu 24.04 or newer with GNOME 46 to 50. The one-line installer above is
+the usual way. To install by hand, download `Mute-Linux-x86_64.tar.gz` (or
+`Mute-Linux-aarch64.tar.gz` for ARM64) from the release page and run the
+command inside it:
 
 ```bash
-/usr/bin/python3 run.py install
-/usr/bin/python3 run.py enable
+tar -xzf Mute-Linux-x86_64.tar.gz
+Mute-Linux/bin/profanity install
+Mute-Linux/bin/profanity on
 ```
+
+The unpacked folder is not needed afterwards.
 
 Installation is per-user, without sudo. It replaces standard US/RU sources with
 **Тише EN** and **Тише RU**, preserving source order and other layouts.
@@ -280,6 +290,8 @@ profanity forget darn    # remove words from both personal lists
 profanity words          # list the allowed and blocked words
 profanity stats          # reaction counters; --reset deletes them
 profanity settings       # open Settings
+profanity doctor         # describe the installation and the desktop, for a bug report
+profanity uninstall      # remove the app; settings and dictionaries stay
 ```
 
 Running `profanity` without arguments shows status. If a terminal has not picked
@@ -287,20 +299,8 @@ up the command yet, use `~/.local/bin/profanity` or open a new terminal.
 `check` answers `Allowed.`, `Blocked immediately (…)` or `Blocked when the word
 ends (…)` and exits with 1 for a blocked word; it saves nothing.
 
-From an unpacked download or a clone, the same commands run through `run.py`:
-
-```bash
-/usr/bin/python3 run.py settings
-/usr/bin/python3 run.py doctor
-/usr/bin/python3 run.py pause
-/usr/bin/python3 run.py disable
-/usr/bin/python3 run.py uninstall
-```
-
-`disable` restores ordinary US/RU sources and leaves other layouts in place.
-Uninstall keeps your dictionaries and settings. If the system libraries are
-missing, Ubuntu's packages are `python3-gi`, `gir1.2-gtk-3.0`,
-`gir1.2-ibus-1.0` and `ibus`.
+`off` restores ordinary US/RU sources and leaves other layouts in place.
+`uninstall` does the same before it removes the app.
 
 ## Windows
 
@@ -320,11 +320,30 @@ method. The source launcher `start-windows.cmd` is also available when Python
 3.14, including Tk, is installed.
 
 > [!NOTE]
-> The 0.3.0 executable was built on a Windows build machine, where its checks
-> passed, but it has not been tried on a real Windows desktop for this
-> release. Wine smoke tests do not replace testing on native Windows, elevated
+> The executable is built on a Windows build machine, where its checks pass,
+> but it has not been tried on a real Windows desktop for this release. Wine smoke tests do not replace testing on native Windows, elevated
 > applications, multiple physical monitors and different keyboard layouts. See
 > [Limits](#limits) and [VERIFICATION.md](VERIFICATION.md).
+
+## How light it is
+
+Measured on Ubuntu 26.04, x86-64, with the filter waiting for keys:
+
+| | 0.4.0 (C) | 0.3.0 (Python) |
+| --- | --- | --- |
+| Download | 340 KB | 86 KB, plus the system Python it needed |
+| Installed app | under 1 MB | 0.25 MB of sources, run by Python |
+| Memory of its own while waiting | about 1 MiB | about 17 MiB |
+| Memory counting shared system libraries | about 8 MiB | about 35 MiB |
+| `profanity check assume` | about 3 ms | about 70 ms |
+
+The input method sleeps until a key arrives: left alone for five seconds it
+used no measurable processor time. The settings window is a separate program
+that runs only while it is open, so the part that stays in the background
+never loads GTK.
+
+Windows is still the Python build in this release: a 13.5 MB download that
+carries its own Python. Its C version is the next step.
 
 ## Privacy
 
@@ -368,19 +387,19 @@ guard for sensitive fields whose behavior has not been verified.
 
 ## Building and checks
 
-See [BUILDING.md](BUILDING.md) for Windows executable and Linux ZIP packaging,
-and [CHANGELOG.md](CHANGELOG.md) for what each version changed. The
+See [BUILDING.md](BUILDING.md) for building the Linux programs and the Windows
+executable, and [CHANGELOG.md](CHANGELOG.md) for what each version changed. The
 repository's [VERIFICATION.md](VERIFICATION.md) records observed results and
 limits; it is not required to run a release package.
 
 ```bash
+make check                # the C core
+make check-engine         # the input method in a private IBus session
+make check-settings       # the windows in a private virtual display
+make check-linux          # install, switch on, type, remove: in private folders
 /usr/bin/python3 -m unittest discover -s tests -v
-bash tools/test-ibus.sh
-bash tools/test-ui.sh
 bash tools/test-gnome.sh
 /usr/bin/python3 tools/audit.py --numbers 100000
-/usr/bin/python3 tools/benchmark.py
-/usr/bin/python3 tools/measure-idle.py
 ```
 
 Display/session integration checks use temporary buses and displays. They do

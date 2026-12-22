@@ -1,29 +1,50 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 22 December 2026
 
-Nothing changes yet for an installed copy: these are the first steps of
-rebuilding the app in C so that it uses far less memory.
+The Linux app is rebuilt in C so that it stays small. The rules, the settings
+window, the commands and your saved files are the same; what changed is how
+little it takes to run them.
 
-- The detection rules, typing logic, settings, counters and word lists now
-  exist as a small C library, `src/core`, checked against the Python
-  implementation answer by answer. See "The C core" in
-  [BUILDING.md](BUILDING.md).
-- The Linux input method exists in C as well (`src/linux`). At rest it holds
-  about 1 MiB of its own memory where the Python one holds about 17 MiB, and
-  it starts about ten times faster. It passes the same 32 checks in a private
-  IBus session as the Python engine.
-- The `profanity` command, the settings window, the cooldown window and the
-  installer exist in C too. Together with the engine they are three programs
-  of about 250 KB each; `make stage` gathers them into a folder that installs
-  itself. A command such as `profanity check` answers in about 3 ms where the
-  Python one takes about 70 ms. They are checked by installing, switching on,
-  typing through and removing the app inside private folders. The next step
-  makes the download and the installer use them.
+### Changed
+
+- **Linux: three small compiled programs instead of Python.** The input
+  method, the `profanity` command and the settings window are 200 to 330 KB
+  each. The download is about 340 KB and the installed app under 1 MB. Python
+  is no longer needed on Linux.
+- **Far less memory.** At rest the input method holds about 1 MiB of its own
+  memory (8 MiB counting the system libraries it shares with other programs),
+  where the Python one held about 17 MiB (35 MiB). It starts about ten times
+  faster, and a command such as `profanity check` answers in about 3 ms
+  instead of 70 ms. Measured on Ubuntu 26.04, x86-64.
+- **Downloads for two processors:** `Mute-Linux-x86_64.tar.gz` and
+  `Mute-Linux-aarch64.tar.gz`, built on Ubuntu 24.04 so that they run on it
+  and on newer releases. `install.sh` picks the right one, verifies it, and
+  checks that the programs start before it installs anything; if a system
+  library is missing it names the packages and changes nothing.
+- **Updating from 0.3.0:** run the one-line installer again. It replaces the
+  Python copy and keeps your settings, word lists and counters, which are the
+  same files as before. Sign out and back in once afterwards.
 - The GNOME extension runs the installed program directly for the emergency
-  pause; a copy installed by an earlier version keeps working.
-- Fixed: the total in the progress counters could read above its limit of one
+  pause.
+- **Windows is unchanged in this release.** It is still the Python build; its
+  C version is the next step.
+
+### Fixed
+
+- The total in the progress counters could read above its limit of one
   billion when a counter file was edited by hand.
+
+### For contributors
+
+- `src/core` holds the rules, typing logic, settings, counters, word lists and
+  texts as a C library, compared with the Python implementation answer by
+  answer; `src/linux` holds the three programs. `make stage` gathers them into
+  a folder that installs itself, and `tools/package-linux.py` packs that
+  folder. See [BUILDING.md](BUILDING.md).
+- The Linux programs are checked by installing, switching on, typing through
+  and removing the app inside private folders, on Ubuntu 24.04 and on the
+  newest Ubuntu, and again under the memory detectors.
 
 ## 0.3.0 — 22 December 2026
 

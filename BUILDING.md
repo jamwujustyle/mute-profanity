@@ -3,6 +3,10 @@
 The application has no network or paid-service requirement at runtime. Build
 dependencies are separate and are not installed by the application.
 
+The Linux app is written in C (`src/core`, `src/linux`). The Windows app is
+still the Python package `mute_profanity`, which is also the reference the C
+core is compared with.
+
 ## Windows executable
 
 Use Windows x64 with Python 3.14 and Tk. Install the pinned build tool:
@@ -30,38 +34,53 @@ Windows behavior still needs verification on real Windows hardware.
 
 Pushing a version tag publishes a release:
 
-1. Set `__version__` in `mute_profanity/__init__.py`.
+1. Set the same version in `mute_profanity/__init__.py` (`__version__`) and
+   in `src/core/version.h` (`MUTE_VERSION`).
 2. Describe the version under a `## <version>` heading in `CHANGELOG.md`.
-3. Merge, then tag that commit and push the tag: `git tag v0.3.0 && git push origin v0.3.0`.
+3. Merge, then run the **Build downloadable applications** workflow once by
+   hand to see every download build and pass.
+4. Tag that commit and push the tag: `git tag v0.4.0 && git push origin v0.4.0`.
 
-The **Publish a release** workflow first checks that the tag matches the code
-version and that the changelog has that section, so a mistyped tag publishes
-nothing. It then runs the build workflow and attaches `Mute-Linux.zip`,
+The **Publish a release** workflow first checks that the tag matches both
+version statements and that the changelog has that section, so a mistyped tag
+publishes nothing. It then runs the build workflow and attaches
+`Mute-Linux-x86_64.tar.gz`, `Mute-Linux-aarch64.tar.gz`,
 `Mute-Windows-x64.zip`, `install.sh` and `SHA256SUMS` to a GitHub release whose
 notes are the install instructions and the changelog section
-(`tools/release-notes.py v0.3.0` prints them).
+(`tools/release-notes.py v0.4.0` prints them).
 
-The build workflow's Linux job runs the ordinary checks with the system Python
-and then rehearses `install.sh` against the fresh package in an empty home
-folder with no session bus, before anything is uploaded.
+The build workflow's Linux job runs once for each processor, on Ubuntu 24.04:
+the oldest release the downloads are meant for, so that they also run on
+newer ones. It builds and checks the programs, packs them, rehearses
+`install.sh` against the fresh download in an empty home folder with no
+session bus, and then runs the installation checks on the unpacked download
+itself, before anything is uploaded.
 
-`install.sh` is the script behind the one-line install. It downloads
-`SHA256SUMS` and `Mute-Linux.zip` from a release, refuses a download that does
-not match its checksum, and runs `run.py install` from the unpacked copy. It
-accepts only HTTPS from GitHub unless `MUTE_DOWNLOAD_BASE` names another
-source, which is how the tests and the workflow point it at a local server.
+`install.sh` is the script behind the one-line install. It picks the download
+for the processor, downloads it and `SHA256SUMS` from a release, refuses a
+download that does not match its checksum, starts both programs once to see
+that this system can run them, and runs `bin/profanity install` from the
+unpacked copy. It accepts only HTTPS from GitHub unless `MUTE_DOWNLOAD_BASE`
+names another source, which is how the tests and the workflow point it at a
+local server. The download is unpacked in the user's cache folder, because a
+temporary folder may forbid running programs.
 
-## Linux source package
+## Linux download
 
 ```bash
+make stage
 python3 tools/package-linux.py
 ```
 
-This creates `release/Mute-Linux.zip`. The allowlist-based packager includes the
-application modules, assets, README, license and installation launcher. It skips
-Git metadata, credentials, caches, local settings, tests and build directories.
-The source package uses the distro's Python/GTK/IBus libraries rather than
-shipping a large independent desktop runtime.
+This creates `release/Mute-Linux-<processor>.tar.gz` from `build/stage`: the
+three programs, the icon, the GNOME extension, the README and the licence, and
+nothing else that the folder may hold. The processor is read from the programs
+themselves. The same programs always give the same file, byte for byte.
+
+A build made on your own machine runs there and on newer systems. The
+published downloads are built on Ubuntu 24.04 for that reason. The programs
+use the system's GTK 3, GLib and IBus libraries and carry no runtime of their
+own.
 
 Supported automatic setup currently targets Ubuntu GNOME, versions 46 to 50.
 GNOME's whole-desktop cooldown companion requires one new login after initial
@@ -70,9 +89,7 @@ No administrator rights are required for the per-user application installation.
 
 ## The C core
 
-The app is being rebuilt in C so that it stays small in memory. The Linux
-programs exist in C; the download and `install.sh` still deliver the Python
-app until the packaging is switched over:
+The Linux app is C so that it stays small in memory:
 
 - `src/core`: the detection rules, the typing logic, settings, counters, word
   lists and interface texts as a library with no dependencies beyond a C11
@@ -104,8 +121,8 @@ AddressSanitizer and UBSan.
 icon and the GNOME extension), the README and the licence. Running
 `bin/profanity install` from such a folder copies it to
 `~/.local/share/mute-profanity` and writes the IBus component, the systemd
-drop-in, the menu entry, the extension and the `profanity` command, exactly
-as the Python installer does. It switches nothing on.
+drop-in, the menu entry, the extension and the `profanity` command. It
+switches nothing on.
 
 The interface texts live in `mute_profanity/i18n.py`. After changing one, run
 `python3 tools/gen-texts.py` to rewrite `src/core/texts_data.h`; the workflow

@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       include_linux:
-        description: Also check and package the Linux source download
+        description: Also build, check and package the Linux downloads
         required: false
         type: boolean
         default: true
   workflow_call:
     inputs:
       include_linux:
-        description: Also check and package the Linux source download
+        description: Also build, check and package the Linux downloads
         required: false
         type: boolean
         default: true
@@ -41,41 +41,83 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The Linux programs are built on the oldest supported Ubuntu, so that they
+  # run on it and on everything newer, once for each processor.
   linux:
     if: ${{ inputs.include_linux }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCHIVE: Mute-Linux-${{ matrix.architecture }}.tar.gz
     steps:
       - uses: actions/checkout@v4
-      - name: Install the system libraries the app and its checks use
+      - name: Install IBus and GTK, their development files and what the checks drive them with
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-ibus-1.0 ibus gjs
-      - name: Run the ordinary checks with the system Python
-        run: /usr/bin/python3 -m unittest discover -s tests
-      - name: Package Linux source
-        run: /usr/bin/python3 tools/package-linux.py
-      - name: Install the package into an empty home folder
+          sudo apt-get install -y --no-install-recommends libibus-1.0-dev libgtk-3-dev libglib2.0-dev pkg-config \
+            ibus dbus-daemon python3-gi gir1.2-ibus-1.0 gsettings-desktop-schemas libglib2.0-bin
+      - name: Build the programs and run the core checks
+        run: make check stage
+      - name: Package them
+        run: |
+          /usr/bin/python3 tools/package-linux.py
+          test -f "release/$ARCHIVE"
+      - name: Show what the programs need, and confirm the engine and the command stay free of GTK
+        run: |
+          for program in profanity mute-engine mute-settings; do
+            echo "== $program: $(stat -c %s "build/stage/bin/$program") bytes"
+            objdump -p "build/stage/bin/$program" | awk '$1 == "NEEDED" { print "   " $2 }'
+            echo "   newest C library symbols: $(objdump -T "build/stage/bin/$program" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+          done
+          for program in profanity mute-engine; do
+            if objdump -p "build/stage/bin/$program" | grep -Eq 'NEEDED +lib(gtk|gdk)'; then
+              echo "$program must not load GTK" >&2
+              exit 1
+            fi
+          done
+      - name: Install the download into an empty home folder, use it and remove it
         run: |
           # The installer as a user runs it, against this build instead of a
           # published release, with no session bus and a throwaway home.
           served="$RUNNER_TEMP/served/latest/download"
-          mkdir -p "$served" "$RUNNER_TEMP/home"
-          cp release/Mute-Linux.zip "$served/"
-          (cd "$served" && sha256sum Mute-Linux.zip > SHA256SUMS)
+          home="$RUNNER_TEMP/home"
+          mkdir -p "$served" "$home"
+          cp "release/$ARCHIVE" "$served/"
+          (cd "$served" && sha256sum "$ARCHIVE" > SHA256SUMS)
           /usr/bin/python3 -m http.server 8731 --bind 127.0.0.1 --directory "$RUNNER_TEMP/served" >/dev/null 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
           sleep 1
-          env -i HOME="$RUNNER_TEMP/home" PATH="$PATH" XDG_CURRENT_DESKTOP=GNOME \
-            XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/no-bus" \
-            MUTE_DOWNLOAD_BASE=http://127.0.0.1:8731 sh install.sh
-          test -f "$RUNNER_TEMP/home/.local/share/mute-profanity/run.py"
-          test -x "$RUNNER_TEMP/home/.local/bin/profanity"
-          env -i HOME="$RUNNER_TEMP/home" PATH="$PATH" "$RUNNER_TEMP/home/.local/bin/profanity" check assume
-          env -i HOME="$RUNNER_TEMP/home" PATH="$PATH" "$RUNNER_TEMP/home/.local/bin/profanity" --version
+          private() {
+            env -i HOME="$home" PATH="$PATH" XDG_CURRENT_DESKTOP=GNOME GSETTINGS_BACKEND=keyfile \
+              XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/no-bus" "$@"
+          }
+          private MUTE_DOWNLOAD_BASE=http://127.0.0.1:8731 sh install.sh
+          for program in profanity mute-engine mute-settings; do
+            test -x "$home/.local/share/mute-profanity/bin/$program"
+          done
+          test -x "$home/.local/bin/profanity"
+          test -z "$(ls -A "$home/.cache")"
+          private "$home/.local/bin/profanity" --version
+          private "$home/.local/bin/profanity" check assume
+          private "$home/.local/bin/profanity" uninstall
+          test ! -e "$home/.local/share/mute-profanity"
+          test ! -e "$home/.local/bin/profanity"
+      - name: Install, switch on, type through and remove the packaged programs in private folders
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "release/$ARCHIVE" -C "$RUNNER_TEMP/unpacked"
+          MUTE_STAGE="$RUNNER_TEMP/unpacked/Mute-Linux" tools/test-linux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Mute-Linux
-          path: release/Mute-Linux.zip
+          name: Mute-Linux-${{ matrix.architecture }}
+          path: release/Mute-Linux-${{ matrix.architecture }}.tar.gz
           if-no-files-found: error
           retention-days: 14

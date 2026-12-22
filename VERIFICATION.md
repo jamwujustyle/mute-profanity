@@ -1,10 +1,85 @@
 # Verification
 
-## 22 December 2026 — the C command, settings window and installer (unreleased)
+## 22 December 2026 — 0.4.0: the download and the installer deliver the C programs
+
+`Mute-Linux-<processor>.tar.gz` replaces the Python source archive, and
+`install.sh` installs from it. Observed on Ubuntu 26.04.1 (x86-64, GNOME Shell
+50.1, IBus 1.5.34-rc2) and on GitHub's Ubuntu 24.04 machines for x86-64 and
+ARM64 (IBus 1.5.29, GTK 3.24.41, GLib 2.80). Nothing was installed or switched
+on in a desktop session; the local desktop's input sources, extensions and
+home folder were unchanged afterwards.
+
+### Checks
+
+- **Build workflow, once per processor on Ubuntu 24.04** (x86-64 and ARM64,
+  both passed): 567 core checks; the programs built and packed; `install.sh`
+  run against that download from a local server into an empty home folder
+  with no session bus, then `profanity --version`, `check assume` and
+  `uninstall`, with nothing left in the cache folder; then
+  `tools/test-linux.sh` on the unpacked download itself, 46 checks. Two of
+  the 46 are skipped on these machines because GNOME Shell's settings are not
+  installed there; they run locally.
+- **Every change, on Ubuntu 24.04 as well as the newest Ubuntu:** the engine's
+  32 checks in a private IBus session, the 24 window checks in a private
+  display and the 46 installation checks, each plain and under
+  AddressSanitizer and UBSan. All passed on both.
+- **What the built programs need** (read from the programs on the build
+  machines): `mute-engine` and `profanity` load IBus, GLib and the C library
+  and no GTK; `mute-settings` adds GTK 3. The newest C library symbols they
+  use are from glibc 2.34.
+- **Locally:** the packed download, unpacked, passed the 46 installation
+  checks in a sandbox with a private home folder and no network. `install.sh`
+  was run there against a local copy of the download: dry run (nothing
+  written), install, `check assume` and `check 455` ("Allowed."), `status`
+  and `doctor` (both report that no desktop input service is reachable, exit
+  1), a second install over the first, and `uninstall`. Afterwards only the
+  sandbox's own settings file remained.
+- `tests/test_web_install.py`: 14 checks of `install.sh` against a local
+  server with stand-in programs: checksum mismatch, a missing download, an
+  unexpected archive layout, programs that cannot start (nothing installed,
+  the missing library and the packages named), the processor choice including
+  an unsupported one, the cache folder, `--enable`, `--dry-run`, `--version`
+  and each downloader.
+- `tests/test_packaging.py`: the archive holds exactly the eight listed files
+  with fixed modes and owner, refuses links, missing files and programs for
+  mixed processors, and is byte-identical when built twice.
+- `python3 -m unittest discover -s tests`: 339 run, all passed; 118 of them
+  need a display or a private session and are covered by the runners above.
+
+### Measurements
+
+Local build, x86-64, the stripped engine as it is installed, in a private
+IBus session after typing a sentence:
+
+| | C engine | Python engine (0.3.0) |
+| --- | --- | --- |
+| Resident memory at rest | 8.1 MiB | 35.1 MiB |
+| Of which its own (private) | 1.0 MiB | 16.8 MiB |
+| Time until registered with IBus | 0.013 s | about ten times longer |
+| Processor time over five idle seconds | 0.0% | not re-measured |
+
+Program sizes from the build machines: x86-64 252, 207 and 277 KB
+(`profanity`, `mute-engine`, `mute-settings`), ARM64 264, 199 and 330 KB. The
+downloads are 342 KB and 343 KB.
+
+### Not checked
+
+- Any of this in a real desktop session: the app was not installed or
+  switched on there. `profanity on` restarting the real IBus service through
+  systemd, the emergency pause by a real key press, and typing in real
+  applications are unverified for the C programs.
+- GNOME Shell 46 to 49 with the extension. The Ubuntu 24.04 machines ran the
+  programs, IBus and GTK, not a GNOME session.
+- ARM64 beyond the build machine; other distributions; a `noexec` home folder.
+- Updating a real 0.3.0 installation. Replacing a Python copy was checked in
+  private folders only.
+- Windows is unchanged and remains unverified on a real Windows desktop.
+
+## 22 December 2026 — the C command, settings window and installer (before 0.4.0)
 
 `src/linux` now holds the whole Linux app in C: the engine, the `profanity`
-command with its installer, and the settings and cooldown windows. The
-download and `install.sh` still deliver the Python app. Observed on Ubuntu
+command with its installer, and the settings and cooldown windows. At this
+point the download and `install.sh` still delivered the Python app. Observed on Ubuntu
 26.04.1 with GNOME Shell 50.1, IBus 1.5.34-rc2 and GTK 3; nothing was
 installed or switched on in the desktop session, and its input sources,
 extensions and home folder were unchanged afterwards.
