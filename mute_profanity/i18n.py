@@ -89,8 +89,8 @@ _TEXTS = {
     "stats_reset": ("Reset counters", "Сбросить счётчики"),
     "stats_reset_done": ("Counters were reset.", "Счётчики сброшены."),
     "pause_minutes": ("Pause length, min", "Длительность паузы, мин"),
-    "pause_minutes_hint": ("For the Pause button and Ctrl+Shift+F12.",
-                           "Для кнопки «Пауза» и Ctrl+Shift+F12."),
+    "pause_minutes_hint": ("For the Pause button and the pause command.",
+                           "Для кнопки «Пауза» и команды pause."),
     "ui_language": ("Interface language", "Язык интерфейса"),
     "ui_language_hint": ("Changes the next time Settings opens.",
                          "Изменится при следующем открытии настроек."),
@@ -175,14 +175,10 @@ _TEXTS = {
     "win_behavior": ("Behavior", "Поведение"),
     "win_filter": ("What to filter", "Что фильтровать"),
     "win_other": ("Pause and interface", "Пауза и интерфейс"),
-    "win_extra_note": ("Pause filtering before entering a blocked word here.",
-                       "Перед вводом запрещённого слова сюда поставьте фильтр на паузу."),
     "win_dictionaries_note": ("Files reload automatically.", "Файлы подхватываются автоматически."),
     "win_privacy": (
-        "Typed text is never logged. The background filter keeps only the current word in "
-        "memory. Ctrl+Shift+F12 pauses filtering.",
-        "Текст не записывается в журнал. Фоновый фильтр хранит в памяти только текущее слово. "
-        "Ctrl+Shift+F12 — пауза."),
+        "Typed text is never logged. The background filter keeps only the current word in memory.",
+        "Текст не записывается в журнал. Фоновый фильтр хранит в памяти только текущее слово."),
     "win_cooldown_invalid": ("The pause after a swear word must be a whole number from 3 to 60 seconds.",
                              "Пауза после ругательства — целое число от 3 до 60 секунд."),
     "win_pause_invalid": ("The pause length must be a whole number from 1 to 120 minutes.",

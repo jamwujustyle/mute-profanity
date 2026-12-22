@@ -572,9 +572,9 @@ def compare_policy(helper: Path, rng: random.Random, rounds: int) -> int:
         batch.expected[-1] = None   # the echo of the settings is compared elsewhere
 
     def state(decision, controller) -> str:
-        return (f"{int(decision.suppress)} {decision.erase} {decision.seconds} {int(decision.pause)} "
-                f"{int(decision.reload)} {text_hex(controller.text)} {int(controller.erasable)}"
-                f"{int(controller.suspended)} {controller.local_pause_until:.3f} {controller.cooldown.until:.3f}")
+        return (f"{int(decision.suppress)} {decision.erase} {decision.seconds} {int(decision.reload)} "
+                f"{text_hex(controller.text)} {int(controller.erasable)}{int(controller.suspended)} "
+                f"{controller.cooldown.until:.3f}")
 
     try:
         for _ in range(rounds):
@@ -589,10 +589,9 @@ def compare_policy(helper: Path, rng: random.Random, rounds: int) -> int:
                 clock.wall += rng.choice([0.05, 0.3, 2, 30])
                 if action < 0.06:
                     settings = rules()
-                    explicit = rng.random() < 0.5
-                    controller.update_rules(settings, core.Matcher(settings), explicit_refresh=explicit)
+                    controller.update_rules(settings, core.Matcher(settings))
                     send_rules(settings)
-                    batch.add(f"kupd\t{int(explicit)}\t{clock.wall!r}", "ok")
+                    batch.add(f"kupd\t{clock.wall!r}", "ok")
                     continue
                 if action < 0.12:
                     where = rng.choice([focus, focus, 9, None])
@@ -615,14 +614,14 @@ def compare_policy(helper: Path, rng: random.Random, rounds: int) -> int:
                 for kind, typed in keys:
                     flags = dict(down=rng.random() < 0.95, shortcut=rng.random() < 0.04,
                                  injected=rng.random() < 0.02, private=rng.random() < 0.02,
-                                 can_erase=rng.random() < 0.93, emergency=rng.random() < 0.01)
+                                 can_erase=rng.random() < 0.93)
                     where = None if rng.random() < 0.03 else focus
                     now += rng.choice([0.03, 0.08, 0.2])
                     event = policy.KeyEvent(text=typed, key=kind,
                                             focus=None if where is None else (where, where + 1, where + 2), **flags)
                     decision = controller.process(event, now=now, wall_time=clock.wall)
                     bits = (flags["down"] | flags["shortcut"] << 1 | flags["injected"] << 2 | flags["private"] << 3
-                            | flags["can_erase"] << 4 | flags["emergency"] << 5)
+                            | flags["can_erase"] << 4)
                     batch.add(f"key\t{text_hex(typed)}\t{kinds.index(kind)}\t{'-' if where is None else where}"
                               f"\t{bits}\t{now!r}\t{clock.wall!r}", state(decision, controller), f"{kind} {typed!r}")
     finally:

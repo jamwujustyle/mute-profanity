@@ -409,14 +409,39 @@ static void test_guard(void)
     expect_cooldown();
     change_settings(with_erase);
 
-    section("guard: the emergency pause, and resuming from the command");
+    section("guard: no key skips the cooldown or pauses the filter");
+    /* Ctrl+Shift+F12 used to do both. */
     clear_field(edit);
+    type(L"fuck");
+    CHECK(shows(edit, L"") && wait_for(cooldown_showing, true, 2000));
     send_key(VK_CONTROL, true);
     send_key(VK_SHIFT, true);
     press(VK_F12);
     send_key(VK_SHIFT, false);
     send_key(VK_CONTROL, false);
-    CHECK(wait_for(is_paused, true, 3000));
+    pump(300);
+    CHECK(cooldown_showing() && !is_paused());
+    expect_cooldown();
+    CHECK(reactions_counted() == 5);
+    send_key(VK_CONTROL, true);
+    send_key(VK_SHIFT, true);
+    press(VK_F12);
+    send_key(VK_SHIFT, false);
+    send_key(VK_CONTROL, false);
+    pump(300);
+    CHECK(!is_paused());
+    clear_field(edit);
+    type(L"fuck");
+    CHECK(shows(edit, L""));
+    expect_cooldown();
+    CHECK(reactions_counted() == 6);
+
+    section("guard: a pause from the command ends a cooldown that is running, and resume ends the pause");
+    clear_field(edit);
+    type(L"fuck");
+    CHECK(wait_for(cooldown_showing, true, 2000));
+    CHECK(run(L"pause 1") == 0 && says("Profanity filter: paused for 1 minute\n") && is_paused());
+    CHECK(wait_for(cooldown_showing, false, 1500));
     type(L"fuck ");
     CHECK(shows(edit, L"fuck ") && !cooldown_showing());
     CHECK(run(L"resume") == 0 && says("Profanity filter: pause ended\n") && !is_paused());
@@ -425,18 +450,6 @@ static void test_guard(void)
     type(L"fuck");
     CHECK(shows(edit, L""));
     expect_cooldown();
-    CHECK(reactions_counted() == 5);
-
-    section("guard: a pause from the command ends a cooldown that is running");
-    clear_field(edit);
-    type(L"fuck");
-    CHECK(wait_for(cooldown_showing, true, 2000));
-    CHECK(run(L"pause 1") == 0 && says("Profanity filter: paused for 1 minute\n"));
-    CHECK(wait_for(cooldown_showing, false, 1500));
-    type(L"fuck ");
-    CHECK(shows(edit, L"fuck "));
-    CHECK(run(L"resume") == 0);
-    pump(400);
 
     section("guard: Russian typed on a Russian keyboard layout");
     HKL english = GetKeyboardLayout(0), russian = LoadKeyboardLayoutW(L"00000419", KLF_ACTIVATE);

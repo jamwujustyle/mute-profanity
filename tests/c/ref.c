@@ -72,13 +72,12 @@ static mute_focus read_focus(const char *text)
 
 static void print_decision(mute_decision decision, const mute_controller *controller)
 {
-    printf("%d %d %d %d %d ", decision.suppress, decision.erase, decision.seconds, decision.pause, decision.reload);
+    printf("%d %d %d %d ", decision.suppress, decision.erase, decision.seconds, decision.reload);
     char *bytes = mute_utf8_string(controller->text.data, controller->text.length);
     for (const unsigned char *c = (const unsigned char *)bytes; *c; c++)
         printf("%02x", *c);
     free(bytes);
-    printf(" %d%d %.3f %.3f\n", controller->erasable, controller->suspended, controller->local_pause_until,
-           controller->cooldown.until);
+    printf(" %d%d %.3f\n", controller->erasable, controller->suspended, controller->cooldown.until);
 }
 
 static void print_match(const mute_match *match)
@@ -384,8 +383,8 @@ int main(int argc, char **argv)
             continue;
         }
         if (!strncmp(line, "kupd\t", 5)) {
-            /* kupd <explicit> <wall>: hand it the settings that were just read. */
-            mute_controller_update(&controller, &settings, matcher, argument[0] == '1', atof(field(line, 2)));
+            /* kupd <wall>: hand it the settings that were just read. */
+            mute_controller_update(&controller, &settings, matcher, atof(argument));
             puts("ok");
             continue;
         }
@@ -395,7 +394,7 @@ int main(int argc, char **argv)
             int flags = atoi(field(line, 4));
             mute_key_event event = {.key = (mute_key_kind)atoi(field(line, 2)), .focus = read_focus(field(line, 3)),
                                     .down = flags & 1, .shortcut = flags & 2, .injected = flags & 4,
-                                    .private_field = flags & 8, .can_erase = flags & 16, .emergency = flags & 32};
+                                    .private_field = flags & 8, .can_erase = flags & 16};
             event.text_length = text.length < MUTE_KEY_TEXT_MAX ? text.length : MUTE_KEY_TEXT_MAX;
             if (event.text_length)
                 memcpy(event.text, text.data, event.text_length * sizeof(mute_char));

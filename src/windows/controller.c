@@ -22,20 +22,17 @@ void mute_controller_reset(mute_controller *controller)
 }
 
 void mute_controller_update(mute_controller *controller, const mute_settings *settings, mute_matcher *matcher,
-                            bool explicit_refresh, double wall_time)
+                            double wall_time)
 {
     controller->settings = settings;
     controller->matcher = matcher;
-    if (explicit_refresh && settings->paused_until <= wall_time)
-        controller->local_pause_until = 0;
     if (!settings->enabled || settings->paused_until > wall_time)
         mute_cooldown_cancel(&controller->cooldown);
 }
 
 bool mute_controller_active(const mute_controller *controller, double wall_time)
 {
-    return controller->settings->enabled && controller->settings->paused_until <= wall_time
-           && controller->local_pause_until <= wall_time;
+    return controller->settings->enabled && controller->settings->paused_until <= wall_time;
 }
 
 bool mute_controller_blocking(const mute_controller *controller, double now, double wall_time)
@@ -100,13 +97,6 @@ mute_decision mute_controller_key(mute_controller *controller, const mute_key_ev
     const mute_settings *settings = controller->settings;
     mute_matcher *matcher = controller->matcher;
     mute_text *text = &controller->text;
-    if (event->emergency && event->down) {
-        controller->local_pause_until = wall_time + settings->pause_minutes * 60.0;
-        mute_cooldown_cancel(&controller->cooldown);
-        mute_controller_reset(controller);
-        decision.suppress = decision.pause = true;
-        return decision;
-    }
     if (!event->down)
         return decision;
     if (mute_controller_blocking(controller, now, wall_time)) {

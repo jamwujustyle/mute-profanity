@@ -22,8 +22,8 @@ static struct {
     bool registered;
 } overlay;
 
-static const COLORREF BACKGROUND = RGB(0x18, 0x27, 0x1f), TEXT = RGB(0xf2, 0xf6, 0xf2), FAINT = RGB(0xb9, 0xc9, 0xbe),
-                      TRACK = RGB(0x2c, 0x42, 0x36), FILL = RGB(0x8f, 0xd1, 0xa3);
+static const COLORREF BACKGROUND = RGB(0x18, 0x27, 0x1f), TEXT = RGB(0xf2, 0xf6, 0xf2), TRACK = RGB(0x2c, 0x42, 0x36),
+                      FILL = RGB(0x8f, 0xd1, 0xa3);
 
 static double own_clock(void *context)
 {
@@ -69,13 +69,12 @@ static void draw(HWND window, HDC dc, RECT *block)
 #define SCALE(value) MulDiv(value, dpi, 96)
     fill(dc, 0, 0, width, height, BACKGROUND);
     SetBkMode(dc, TRANSPARENT);
-    HFONT title = font(32, dpi, true), body = font(13, dpi, false), small = font(10, dpi, false);
+    HFONT title = font(32, dpi, true), body = font(13, dpi, false);
     int seconds = (int)ceil(overlay.left > 0 ? overlay.left : 0);
     wchar_t countdown[64];
     _snwprintf(countdown, 64, L"Try again in %d %ls.", seconds, seconds == 1 ? L"second" : L"seconds");
     static const wchar_t *const HEADING = L"Watch your language.";
     static const wchar_t *const MESSAGE = L"Profanity blocked. Take a breath and rephrase.";
-    static const wchar_t *const HINT = L"Emergency pause: Ctrl+Shift+F12";
     int wrap = width - SCALE(80) > SCALE(240) ? width - SCALE(80) : SCALE(240);
     int bar = width - SCALE(80) < SCALE(500) ? width - SCALE(80) : SCALE(500), bar_height = SCALE(8);
     for (int pass = 0, x = 0, y = 0; pass < 2; pass++) {
@@ -90,8 +89,7 @@ static void draw(HWND window, HDC dc, RECT *block)
             fill(dc, x, y, x + block->right - block->left, y + bar_height, TRACK);
             fill(dc, x, y, x + (int)((block->right - block->left) * done), y + bar_height, FILL);
         }
-        y += bar_height + SCALE(20);
-        y += line(dc, small, FAINT, HINT, x, y, wrap, paint, &widest);
+        y += bar_height;
         if (!paint) {
             /* Measured: centre the block and paint it on the second pass. */
             int block_height = y - top;
@@ -103,7 +101,6 @@ static void draw(HWND window, HDC dc, RECT *block)
 #undef SCALE
     DeleteObject(title);
     DeleteObject(body);
-    DeleteObject(small);
 }
 
 static size_t index_of(HWND window)

@@ -149,11 +149,6 @@ class PolicyTests(unittest.TestCase):
             self.type("ass")
             self.assertFalse(self.controller.pointer(self.focus, now=10, wall_time=100).suppress)
 
-    def test_emergency_pause_uses_the_configured_length(self):
-        self.controller = Controller(Settings(pause_minutes=12))
-        self.assertTrue(self.key(key="unknown", emergency=True).pause)
-        self.assertEqual(self.controller.local_pause_until, 100 + 12 * 60)
-
     def test_focus_mouse_navigation_and_shortcut_invalidate_deletion(self):
         for reset in ("focus", "mouse", "navigation", "shortcut", "dead", "unknown"):
             with self.subTest(reset=reset):
@@ -210,31 +205,26 @@ class PolicyTests(unittest.TestCase):
             self.assertTrue(all(not d.suppress for d in self.type("fuck")))
             self.assertEqual("", self.controller.text)
 
-    def test_emergency_pause_cancels_and_remains_effective_after_stale_reload(self):
+    def test_no_key_ends_a_cooldown_but_pausing_or_switching_off_does(self):
         self.type("fuc")
         self.key("k")
-        decision = self.key(key="unknown", emergency=True)
-        self.assertTrue(decision.pause)
+        # Ctrl+Shift+F12 used to pause the filter. It is a shortcut like any other now.
+        decision = self.key(key="unknown", shortcut=True)
         self.assertTrue(decision.suppress)
-        self.assertFalse(self.controller.blocking(now=10, wall_time=100))
-        self.controller.update_rules(Settings(), self.controller._rules[1])
-        self.assertTrue(all(not d.suppress for d in self.type("fuck")))
-        self.assertEqual("", self.controller.text)
+        self.assertTrue(self.controller.blocking(now=10, wall_time=100))
+        for settings in (Settings(paused_until=time.time() + 300), Settings(enabled=False)):
+            self.controller.cooldown.hit(Settings(escalate=False), 10)
+            self.assertGreater(self.controller.cooldown.remaining(10), 0)
+            self.controller.update_rules(settings, self.controller._rules[1])
+            self.assertEqual(self.controller.cooldown.remaining(10), 0)
+            self.assertFalse(self.controller.active(wall_time=time.time()))
 
-    def test_explicit_resume_refresh_clears_local_emergency_pause(self):
-        self.key(key="unknown", emergency=True)
-        self.assertGreater(self.controller.local_pause_until, 100)
-        self.controller.update_rules(Settings(), self.controller._rules[1], explicit_refresh=True)
-        self.assertEqual(self.controller.local_pause_until, 0)
+    def test_new_rules_that_leave_the_filter_on_keep_a_cooldown_running(self):
         self.type("fuc")
-        self.assertTrue(self.key("k").suppress)
-
-    def test_explicit_refresh_of_still_paused_settings_does_not_resume(self):
-        self.key(key="unknown", emergency=True)
-        settings = Settings(paused_until=time.time() + 300)
-        self.controller.update_rules(settings, self.controller._rules[1], explicit_refresh=True)
-        self.assertGreater(self.controller.local_pause_until, 100)
-        self.assertFalse(self.controller.active(wall_time=100))
+        self.key("k")
+        self.controller.update_rules(Settings(escalate=False), self.controller._rules[1])
+        self.assertTrue(self.controller.blocking(now=10, wall_time=100))
+        self.assertTrue(self.key("a").suppress)
 
     def test_key_releases_are_not_suppressed_and_cooldown_expires(self):
         self.type("fuc")

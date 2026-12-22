@@ -34,7 +34,6 @@ class KeyEvent:
     injected: bool = False
     private: bool = False
     can_erase: bool = True
-    emergency: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +41,6 @@ class Decision:
     suppress: bool = False
     erase: int = 0
     seconds: int = 0
-    pause: bool = False
     reload: bool = False
 
 
@@ -64,7 +62,6 @@ class Controller:
         settings = settings or config.Settings()
         self._rules = (settings, matcher or Matcher(settings))
         self.cooldown = cooldown or Cooldown()
-        self.local_pause_until = 0.0
         self.text = ""
         self.focus = None
         self.erasable = True
@@ -74,14 +71,11 @@ class Controller:
     def settings(self):
         return self._rules[0]
 
-    def update_rules(self, settings, matcher, *, explicit_refresh=False):
+    def update_rules(self, settings, matcher):
         # One immutable-pair assignment; the hook never waits for a disk worker.
         self._rules = (settings, matcher)
-        # Only an external settings command acknowledges a deliberate Resume.
-        # Ordinary word-triggered reloads must preserve an emergency pause when
-        # saving it to disk failed and the on-disk config is still unpaused.
-        if explicit_refresh and settings.paused_until <= time.time():
-            self.local_pause_until = 0.0
+        # Settings that switch the filter off or pause it end a running
+        # cooldown. No key does: a cooldown runs out by itself.
         if not settings.enabled or settings.paused_until > time.time():
             self.cooldown.cancel()
 
@@ -94,8 +88,7 @@ class Controller:
     def active(self, wall_time=None):
         wall_time = time.time() if wall_time is None else wall_time
         settings = self.settings
-        return (settings.enabled and settings.paused_until <= wall_time
-                and self.local_pause_until <= wall_time)
+        return settings.enabled and settings.paused_until <= wall_time
 
     def blocking(self, now=None, wall_time=None):
         return self.active(wall_time) and self.cooldown.remaining(now) > 0
@@ -132,11 +125,6 @@ class Controller:
 
     def process(self, event: KeyEvent, *, now=None, wall_time=None) -> Decision:
         wall_time = time.time() if wall_time is None else wall_time
-        if event.emergency and event.down:
-            self.local_pause_until = wall_time + self.settings.pause_minutes * 60
-            self.cooldown.cancel()
-            self.reset()
-            return Decision(suppress=True, pause=True)
         if not event.down:
             return Decision()
         if self.blocking(now, wall_time):

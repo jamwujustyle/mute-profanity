@@ -39,7 +39,7 @@ static int checks, failures;
 
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
 
-enum { PRIVATE = 1, INJECTED = 2, SHORTCUT = 4, NO_ERASE = 8, EMERGENCY = 16, RELEASE = 32, NO_FOCUS = 64, OTHER_FOCUS = 128 };
+enum { PRIVATE = 1, INJECTED = 2, SHORTCUT = 4, NO_ERASE = 8, RELEASE = 32, NO_FOCUS = 64, OTHER_FOCUS = 128 };
 
 static mute_settings settings;
 static mute_wordlists *lists;
@@ -63,20 +63,20 @@ static void start(const char *json)
 }
 
 /* New rules for the running controller, as a reload makes them. */
-static void change_rules(const char *json, bool explicit_refresh, double wall_time)
+static void change_rules(const char *json, double wall_time)
 {
     mute_matcher_free(matcher);
     mute_settings_free(&settings);
     mute_settings_parse(&settings, json, strlen(json));
     matcher = mute_matcher_new(&settings, lists);
-    mute_controller_update(&controller, &settings, matcher, explicit_refresh, wall_time);
+    mute_controller_update(&controller, &settings, matcher, wall_time);
 }
 
 static mute_decision key_at(const char *text, mute_key_kind kind, unsigned flags, double now)
 {
     mute_key_event event = {.key = kind, .focus = focus, .down = !(flags & RELEASE), .can_erase = !(flags & NO_ERASE),
                             .shortcut = flags & SHORTCUT, .injected = flags & INJECTED,
-                            .private_field = flags & PRIVATE, .emergency = flags & EMERGENCY};
+                            .private_field = flags & PRIVATE};
     if (flags & NO_FOCUS)
         event.focus = (mute_focus){0};
     if (flags & OTHER_FOCUS)
@@ -211,7 +211,7 @@ static void test_changed_rules(const char *list_directory)
     type("novelx");
     lists = mute_wordlists_new(list_directory);
     CHECK(mute_wordlists_reload(lists) == 0 && mute_wordlists_entry_count(lists) == 1);
-    change_rules("{\"escalate\": false}", false, 100);
+    change_rules("{\"escalate\": false}", 100);
     mute_decision decision = key("", MUTE_KEY_BACKSPACE, 0);
     CHECK(decision.suppress && decision.erase == 6 && decision.seconds > 0 && tracked(""));
     mute_controller_free(&controller);
@@ -224,7 +224,7 @@ static void test_changed_rules(const char *list_directory)
     /* An exact word waits for its boundary. */
     start("{\"escalate\": false}");
     type("novelx");
-    change_rules("{\"escalate\": false, \"extra_words\": [\"novel\"]}", false, 100);
+    change_rules("{\"escalate\": false, \"extra_words\": [\"novel\"]}", 100);
     CHECK(!key("", MUTE_KEY_BACKSPACE, 0).suppress && tracked("novel"));
     decision = boundary();
     CHECK(decision.suppress && decision.erase == 5);
@@ -341,44 +341,32 @@ static void test_not_judged(void)
 
 static void test_pause(void)
 {
-    start("{\"pause_minutes\": 12}");
-    mute_decision decision = key("", MUTE_KEY_UNKNOWN, EMERGENCY);
-    CHECK(decision.pause && decision.suppress && controller.local_pause_until == 100 + 12 * 60);
-    /* Releasing the key does nothing. */
-    start("{}");
-    CHECK(!key("", MUTE_KEY_UNKNOWN, EMERGENCY | RELEASE).pause && controller.local_pause_until == 0);
-
-    /* The pause ends a cooldown and outlives a reload of settings that never recorded it. */
+    /* No key ends a cooldown. Ctrl+Shift+F12 used to: it is a shortcut like any other now. */
     start("{\"escalate\": false}");
     type("fuc");
     letter("k");
     CHECK(mute_controller_blocking(&controller, 10, 100));
-    decision = key("", MUTE_KEY_UNKNOWN, EMERGENCY);
-    CHECK(decision.pause && decision.suppress && !mute_controller_blocking(&controller, 10, 100));
-    change_rules("{}", false, 100);
-    CHECK(type("fuck") && tracked(""));
-
-    /* Only a settings command resumes it. */
-    start("{\"escalate\": false}");
-    key("", MUTE_KEY_UNKNOWN, EMERGENCY);
-    CHECK(controller.local_pause_until > 100);
-    change_rules("{\"escalate\": false}", true, 100);
-    CHECK(controller.local_pause_until == 0);
-    type("fuc");
-    CHECK(letter("k").suppress);
-
-    /* Unless the settings themselves are still paused. */
-    start("{}");
-    key("", MUTE_KEY_UNKNOWN, EMERGENCY);
-    change_rules("{\"paused_until\": 400}", true, 100);
-    CHECK(controller.local_pause_until > 100 && !mute_controller_active(&controller, 100));
+    mute_decision decision = key("", MUTE_KEY_UNKNOWN, SHORTCUT);
+    CHECK(decision.suppress && mute_controller_blocking(&controller, 10, 100));
+    /* New rules that leave the filter on keep it running too. */
+    change_rules("{\"escalate\": false, \"cooldown_seconds\": 30}", 100);
+    CHECK(mute_controller_blocking(&controller, 10, 100) && letter("a").suppress);
 
     /* Switching the filter off or pausing it ends a cooldown that is running. */
-    start("{\"escalate\": false}");
+    static const char *const idle[] = {"{\"enabled\": false}", "{\"paused_until\": 400}"};
+    for (size_t index = 0; index < COUNT(idle); index++) {
+        start("{\"escalate\": false}");
+        type("fuc");
+        letter("k");
+        CHECK(mute_cooldown_remaining(&controller.cooldown, 10) > 0);
+        change_rules(idle[index], 100);
+        CHECK(mute_cooldown_remaining(&controller.cooldown, 10) == 0 && !mute_controller_active(&controller, 100));
+        CHECK(type("fuck") && tracked(""));
+    }
+    /* A pause that has run out leaves the filter working. */
+    start("{\"escalate\": false, \"paused_until\": 99}");
     type("fuc");
-    letter("k");
-    change_rules("{\"enabled\": false}", false, 100);
-    CHECK(mute_cooldown_remaining(&controller.cooldown, 10) == 0);
+    CHECK(mute_controller_active(&controller, 100) && letter("k").suppress);
 }
 
 int main(void)
