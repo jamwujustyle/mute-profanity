@@ -297,6 +297,17 @@ class SettingsWindow(unittest.TestCase):
         self.assertIn("без пробелов", self.probe("click", "test")["test_result"])
         self.assertEqual(self.saved_bytes(), before)
 
+    def test_status_line_takes_the_colour_of_the_state(self):
+        from dataclasses import replace
+
+        self.assertEqual(self.state["status_state"], "")
+        self.probe("desktop", SOURCE_ACTIVE)
+        self.assertEqual(self.probe("refresh")["status_state"], "active")
+        self.config.save(replace(self.config.load(), paused_until=time.time() + 300))
+        self.assertEqual(self.probe("refresh")["status_state"], "paused")
+        self.config.save(replace(self.config.load(), paused_until=0, enabled=False))
+        self.assertEqual(self.probe("refresh")["status_state"], "")
+
     def test_word_check_opens_unfolded_on_request(self):
         self.assertTrue(self.probe("open", "playground")["tester_open"])
 

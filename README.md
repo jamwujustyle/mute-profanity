@@ -163,7 +163,7 @@ without another match, the next penalty returns to its base duration.
 
 ## Settings
 
-<img src="docs/images/settings.png" align="right" width="44%" alt="The settings window on Ubuntu GNOME: a status line, then switches for the filter, immediate reaction, erasing the blocked word, the pause after a swear word, longer pauses on repeats, the warning sound, Russian and English profanity and abbreviations. Everything is at its default.">
+<img src="docs/images/settings.png" align="right" width="44%" alt="The settings window on Ubuntu GNOME: the app's mark beside the heading and the version, a green status line saying the filter is active, then under the headings Behavior and What to filter the switches for the filter, immediate reaction, erasing the blocked word, the pause after a swear word, longer pauses on repeats, the warning sound, Russian and English profanity and abbreviations. Everything is at its default.">
 
 Open **Тише / Mute** from the applications menu, or run `profanity settings`.
 Settings can stay closed: the input guard runs separately. The window follows
@@ -468,6 +468,6 @@ wget -qO- https://github.com/jamwujustyle/mute-profanity/releases/latest/downloa
 <summary>Окно настроек на русском</summary>
 <br>
 <p align="center">
-  <img src="docs/images/settings-ru.png" width="60%" alt="Окно настроек на русском языке: строка состояния и переключатели фильтра, мгновенной реакции, стирания слова, паузы, звукового сигнала, русской и английской брани и сокращений.">
+  <img src="docs/images/settings-ru.png" width="60%" alt="Окно настроек на русском языке: знак приложения рядом с заголовком и версией, зелёная строка состояния и под заголовками «Поведение» и «Что фильтровать» переключатели фильтра, мгновенной реакции, стирания слова, паузы, звукового сигнала, русской и английской брани и сокращений.">
 </p>
 </details>

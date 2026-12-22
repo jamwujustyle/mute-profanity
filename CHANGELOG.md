@@ -15,6 +15,11 @@
   system settings. The page receives numbers only, never typed text. A Shell
   that still holds the previous extension shows the old dialog until the next
   sign-in.
+- **Linux: a settings window with a face.** The window opens with the app's
+  mark, the heading and the version number. The status line has a dot that is
+  green while the filter works and amber while it is paused, and stays grey
+  when the filter is off or not set up. The groups of switches have headings:
+  Behavior, What to filter, Pause and interface.
 - **Linux: nothing skips the cooldown any more.** Ctrl+Shift+F12 no longer
   dismisses it or pauses the filter, on the cooldown screen or anywhere else.
   A way out that is one key away took the point out of the wait. The cooldown

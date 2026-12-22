@@ -33,8 +33,16 @@ static const char STYLE[] =
     "        background-color: alpha(@theme_base_color, 0.65); }\n"
     ".setting-row { padding: 10px 13px; }\n"
     ".word-editor { padding: 8px; }\n"
-    ".status { padding: 12px; border-radius: 8px;\n"
-    "          background-color: alpha(@theme_selected_bg_color, 0.10); }\n"
+    ".hero { padding: 16px 18px; border-radius: 14px; border: 1px solid alpha(#668a79, 0.38);\n"
+    "        background-image: linear-gradient(135deg, alpha(#668a79, 0.26), alpha(#345f51, 0.08)); }\n"
+    ".chip { padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700;\n"
+    "        background-color: alpha(@theme_fg_color, 0.10); }\n"
+    ".status { padding: 12px 14px; border-radius: 10px; background-color: alpha(@theme_fg_color, 0.06); }\n"
+    ".status.active { background-color: alpha(#3fb37f, 0.14); }\n"
+    ".status.paused { background-color: alpha(#e5a50a, 0.16); }\n"
+    ".status-dot { font-size: 13px; color: alpha(@theme_fg_color, 0.45); }\n"
+    ".status.active .status-dot { color: #3fb37f; }\n"
+    ".status.paused .status-dot { color: #e5a50a; }\n"
     ".cooldown-screen { background-color: #14201a;\n"
     "    background-image: radial-gradient(circle farthest-corner at center, #26422f 0%, #16241c 52%, #0d1511 100%); }\n"
     ".cooldown-screen label { color: #f2f6f2; }\n"
@@ -115,6 +123,62 @@ static void add_row(GtkWidget *card, GtkWidget *title, GtkWidget *control, const
     gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
 }
 
+/* The app's mark, drawn rather than loaded: a speech bubble holding a pause
+   sign, as in assets/mute-profanity.svg, sharp at any size. */
+static gboolean logo_draw(GtkWidget *area, cairo_t *cr, gpointer data)
+{
+    (void)data;
+    int width = gtk_widget_get_allocated_width(area), height = gtk_widget_get_allocated_height(area);
+    double side = width < height ? width : height;
+    cairo_translate(cr, (width - side) / 2, (height - side) / 2);
+    cairo_scale(cr, side / 128, side / 128);
+    const double left = 8, right = 120, corner = 29;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, right - corner, left + corner, corner, -G_PI / 2, 0);
+    cairo_arc(cr, right - corner, right - corner, corner, 0, G_PI / 2);
+    cairo_arc(cr, left + corner, right - corner, corner, G_PI / 2, G_PI);
+    cairo_arc(cr, left + corner, left + corner, corner, G_PI, 1.5 * G_PI);
+    cairo_close_path(cr);
+    cairo_pattern_t *shade = cairo_pattern_create_linear(left, left, right, right);
+    cairo_pattern_add_color_stop_rgb(shade, 0, 0.400, 0.541, 0.475);
+    cairo_pattern_add_color_stop_rgb(shade, 1, 0.204, 0.373, 0.318);
+    cairo_set_source(cr, shade);
+    cairo_fill(cr);
+    cairo_pattern_destroy(shade);
+    /* The bubble with its tail at the lower left. */
+    cairo_move_to(cr, 37, 39);
+    cairo_arc(cr, 91, 47, 8, -G_PI / 2, 0);
+    cairo_arc(cr, 91, 77, 8, 0, G_PI / 2);
+    cairo_line_to(cr, 63, 85);
+    cairo_line_to(cr, 43, 99);
+    cairo_line_to(cr, 43, 85);
+    cairo_arc(cr, 37, 77, 8, G_PI / 2, G_PI);
+    cairo_arc(cr, 37, 47, 8, G_PI, 1.5 * G_PI);
+    cairo_close_path(cr);
+    cairo_set_source_rgb(cr, 0.953, 0.973, 0.929);
+    cairo_fill(cr);
+    cairo_set_line_width(cr, 8);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_source_rgb(cr, 0.271, 0.427, 0.357);
+    cairo_move_to(cr, 53, 53);
+    cairo_line_to(cr, 53, 72);
+    cairo_move_to(cr, 73, 53);
+    cairo_line_to(cr, 73, 72);
+    cairo_stroke(cr);
+    return FALSE;
+}
+
+/* A card under its heading. */
+static void add_section(GtkWidget *page, const char *title, GtkWidget *card)
+{
+    GtkWidget *section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
+    GtkWidget *heading = new_label(title, FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(heading), "section-title");
+    gtk_box_pack_start(GTK_BOX(section), heading, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(section), card, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), section, FALSE, FALSE, 0);
+}
+
 static void set_label(GtkWidget *label, char *text)
 {
     gtk_label_set_text(GTK_LABEL(label), text);
@@ -139,7 +203,7 @@ typedef struct {
     mute_language language;
     gboolean setup_pending;
     guint status_timer;
-    GtkWidget *status, *setup_button, *enabled, *instant_trigger, *erase_blocked, *cooldown, *escalate, *beep;
+    GtkWidget *status, *status_box, *setup_button, *enabled, *instant_trigger, *erase_blocked, *cooldown, *escalate, *beep;
     GtkWidget *filter_ru, *filter_en, *filter_abbreviations, *allow_words, *extra_words, *track_stats;
     GtkWidget *stats_summary, *reset_button, *pause_minutes, *ui_language, *test_entry, *test_result, *message;
     GtkWidget *pause_button, *resume_button, *save_button;
@@ -315,9 +379,20 @@ static void reset_stats_clicked(GtkButton *button, gpointer data)
     gtk_label_set_text(GTK_LABEL(self->message), TR(STATS_RESET_DONE));
 }
 
+/* Colour the status line: "active", "paused", or neither while the filter is not working. */
+static void status_state(Preferences *self, const char *state)
+{
+    GtkStyleContext *style = gtk_widget_get_style_context(self->status_box);
+    gtk_style_context_remove_class(style, "active");
+    gtk_style_context_remove_class(style, "paused");
+    if (state)
+        gtk_style_context_add_class(style, state);
+}
+
 static void refresh_status(Preferences *self)
 {
     refresh_stats(self);
+    status_state(self, NULL);
     if (self->setup_pending) {
         gtk_label_set_text(GTK_LABEL(self->status), TR(STATUS_LOADING));
         gtk_widget_set_sensitive(self->setup_button, FALSE);
@@ -335,12 +410,15 @@ static void refresh_status(Preferences *self)
         char until[8];
         clock_text(self->settings.paused_until, until);
         set_label(self->status, mute_tr_format(self->language, MUTE_T_STATUS_PAUSED, "time", until, NULL));
+        status_state(self, "paused");
     } else if (modal_available()) {
         gtk_label_set_text(GTK_LABEL(self->status), TR(STATUS_ACTIVE));
+        status_state(self, "active");
     } else {
         gchar *text = g_strconcat(TR(STATUS_ACTIVE), "\n", TR(STATUS_MODAL_PENDING), NULL);
         gtk_label_set_text(GTK_LABEL(self->status), text);
         g_free(text);
+        status_state(self, "active");
     }
     mute_desktop_status_clear(&activation);
     gtk_widget_set_sensitive(self->setup_button, TRUE);
@@ -564,17 +642,38 @@ static Preferences *preferences_new(gboolean playground)
     gtk_style_context_add_class(gtk_widget_get_style_context(page), "page");
     gtk_container_add(GTK_CONTAINER(scroller), page);
 
+    /* The mark, what the app is for, and which version this is. */
+    GtkWidget *hero = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_style_context_add_class(gtk_widget_get_style_context(hero), "hero");
+    GtkWidget *logo = gtk_drawing_area_new();
+    gtk_widget_set_size_request(logo, 68, 68);
+    gtk_widget_set_valign(logo, GTK_ALIGN_CENTER);
+    g_signal_connect(logo, "draw", G_CALLBACK(logo_draw), NULL);
+    gtk_box_pack_start(GTK_BOX(hero), logo, FALSE, FALSE, 0);
     GtkWidget *intro = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+    gtk_widget_set_valign(intro, GTK_ALIGN_CENTER);
     GtkWidget *title = new_label(TR(HEADING), FALSE);
     gtk_style_context_add_class(gtk_widget_get_style_context(title), "page-title");
     gtk_box_pack_start(GTK_BOX(intro), title, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(intro), new_label(TR(INTRO), TRUE), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(intro), new_label(TR(INTRO_DETAIL), TRUE), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(page), intro, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(hero), intro, TRUE, TRUE, 0);
+    GtkWidget *version = gtk_label_new(MUTE_VERSION);
+    gtk_style_context_add_class(gtk_widget_get_style_context(version), "chip");
+    gtk_widget_set_valign(version, GTK_ALIGN_START);
+    gtk_box_pack_end(GTK_BOX(hero), version, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), hero, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), new_label(TR(INTRO_DETAIL), TRUE), FALSE, FALSE, 0);
 
+    /* The state of the filter, with a dot that takes its colour. */
+    self->status_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_style_context_add_class(gtk_widget_get_style_context(self->status_box), "status");
+    GtkWidget *dot = gtk_label_new("●");
+    gtk_style_context_add_class(gtk_widget_get_style_context(dot), "status-dot");
+    gtk_widget_set_valign(dot, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(self->status_box), dot, FALSE, FALSE, 0);
     self->status = new_label("", FALSE);
-    gtk_style_context_add_class(gtk_widget_get_style_context(self->status), "status");
-    gtk_box_pack_start(GTK_BOX(page), self->status, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(self->status_box), self->status, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(page), self->status_box, FALSE, FALSE, 0);
     self->setup_button = new_button(TR(START_BUTTON), G_CALLBACK(activate_clicked), self, TRUE);
     gtk_widget_set_halign(self->setup_button, GTK_ALIGN_START);
     gtk_widget_set_no_show_all(self->setup_button, TRUE);
@@ -593,7 +692,7 @@ static Preferences *preferences_new(gboolean playground)
     add_row(behavior, new_label(TR(ESCALATE), FALSE), self->escalate, TR(ESCALATE_HINT));
     self->beep = new_switch(settings->beep);
     add_row(behavior, new_label(TR(BEEP), FALSE), self->beep, NULL);
-    gtk_box_pack_start(GTK_BOX(page), behavior, FALSE, FALSE, 0);
+    add_section(page, TR(WIN_BEHAVIOR), behavior);
 
     GtkWidget *languages = new_card();
     self->filter_ru = new_switch(settings->filter_ru);
@@ -602,7 +701,7 @@ static Preferences *preferences_new(gboolean playground)
     add_row(languages, new_label(TR(FILTER_RU), FALSE), self->filter_ru, NULL);
     add_row(languages, new_label(TR(FILTER_EN), FALSE), self->filter_en, NULL);
     add_row(languages, new_label(TR(ABBREVIATIONS), FALSE), self->filter_abbreviations, TR(ABBREVIATIONS_HINT));
-    gtk_box_pack_start(GTK_BOX(page), languages, FALSE, FALSE, 0);
+    add_section(page, TR(WIN_FILTER), languages);
 
     self->allow_words = word_editor(page, TR(ALLOW_TITLE), TR(ALLOW_HINT), settings->allow_words, settings->allow_count);
     self->extra_words = word_editor(page, TR(EXTRA_TITLE), TR(EXTRA_HINT), settings->extra_words, settings->extra_count);
@@ -631,7 +730,7 @@ static Preferences *preferences_new(gboolean playground)
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(self->ui_language), "ru", TR(LANGUAGE_RU));
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(self->ui_language), settings->ui_language);
     add_row(other, new_label(TR(UI_LANGUAGE), FALSE), self->ui_language, TR(UI_LANGUAGE_HINT));
-    gtk_box_pack_start(GTK_BOX(page), other, FALSE, FALSE, 0);
+    add_section(page, TR(WIN_OTHER), other);
 
     GtkWidget *content = expander(page, TR(DICTIONARIES_TITLE), FALSE);
     gtk_box_pack_start(GTK_BOX(content), new_label(TR(DICTIONARIES_TEXT), FALSE), FALSE, FALSE, 0);
