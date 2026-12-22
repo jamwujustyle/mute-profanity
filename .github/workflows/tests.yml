@@ -46,6 +46,24 @@ jobs:
       - name: Compare every answer of the C core with the Python implementation
         run: make compare PYTHON=python
 
+  c-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install IBus, its development files and the libraries the checks drive it with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libibus-1.0-dev libglib2.0-dev pkg-config \
+            ibus dbus-daemon python3-gi gir1.2-ibus-1.0
+      - name: Build the input-method engine
+        run: make linux
+      - name: Check the Python engine in a private IBus session
+        run: tools/test-ibus.sh
+      - name: Run the same checks against the C engine
+        run: make check-engine
+      - name: Repeat them with the C engine under the memory detectors
+        run: make check-engine-sanitize
+
   windows:
     runs-on: windows-latest
     steps:

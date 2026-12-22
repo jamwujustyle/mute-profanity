@@ -3,13 +3,21 @@
 Ordinary unittest discovery skips these checks. The runner creates private bus
 sockets and temporary XDG directories, without changing desktop input sources.
 No window, keyboard device or normal user input is used.
+
+The same checks run against either engine. By default the Python engine is
+created inside this process. With ``MUTE_ENGINE_PROBE`` naming the program
+built by ``make linux`` (``build/engine-probe``), the C engine runs as its own
+process and the small classes below read its state over a pipe, under the
+names the checks already use.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 import traceback
@@ -17,6 +25,127 @@ import unittest
 
 
 _RUN = os.environ.get("MUTE_IBUS_INTEGRATION") == "1"
+_PROBE = os.environ.get("MUTE_ENGINE_PROBE", "")
+
+
+class _ProbeCooldown:
+    def __init__(self, runtime):
+        self._runtime = runtime
+
+    def remaining(self):
+        return self._runtime.state()["cooldown"]
+
+    def cancel(self):
+        self._runtime.ask("cancel")
+
+    @property
+    def strikes(self):
+        return self._runtime.state()["strikes"]
+
+    @strikes.setter
+    def strikes(self, _value):
+        self._runtime.ask("calm")
+
+    last_hit = property(lambda self: None, lambda self, _value: self._runtime.ask("calm"))
+
+
+class _ProbeMatcher:
+    def __init__(self, runtime):
+        self._runtime = runtime
+
+    def detect(self, text):
+        return self._runtime.ask("detect " + text.encode("utf-8").hex()) == "1"
+
+
+class _ProbeComposition:
+    def __init__(self, engine):
+        self._engine = engine
+
+    @property
+    def text(self):
+        return bytes.fromhex(self._engine.field("text")).decode("utf-8")
+
+    @property
+    def matcher(self):
+        return self._engine.runtime.matcher
+
+
+class _ProbeEngine:
+    def __init__(self, runtime, identity):
+        self.runtime = runtime
+        self.identity = identity
+        self.composition = _ProbeComposition(self)
+
+    def field(self, name):
+        for engine in self.runtime.state()["engines"]:
+            if engine["id"] == self.identity:
+                return engine[name]
+        raise AssertionError("The engine no longer exists")
+
+    def get_property(self, name):
+        if name != "engine-name":
+            raise KeyError(name)
+        return self.field("name")
+
+    def get_content_type(self):
+        return self.field("purpose"), self.field("hints")
+
+    def destroy(self):
+        pass
+
+    capabilities = property(lambda self: self.field("capabilities"))
+    private = property(lambda self: self.field("private"))
+    erase_pending = property(lambda self: True if self.field("erase_pending") else None)
+    composer = property(lambda self: object() if self.field("composer") else None)
+
+
+class _ProbeRuntime:
+    """The C engine in its own process, seen through its question-and-answer pipe."""
+
+    def __init__(self, program):
+        # GLib and IBus complaints about misuse stop the engine, so they fail the checks.
+        environment = {**os.environ, "G_DEBUG": "fatal-criticals"}
+        self.process = subprocess.Popen([program], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        text=True, encoding="utf-8", bufsize=1, env=environment)
+        self.cooldown = _ProbeCooldown(self)
+        self.monitors = []
+        self._engines = {}
+        self._matchers = {}
+        if self._read() != "ready":
+            raise RuntimeError("The C engine did not start")
+
+    def _read(self):
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError(f"The C engine stopped (exit status {self.process.wait()})")
+        return line.rstrip("\n")
+
+    def ask(self, question):
+        self.process.stdin.write(question + "\n")
+        self.process.stdin.flush()
+        return self._read()
+
+    def state(self):
+        return json.loads(self.ask("state"))
+
+    def reload(self):
+        self.ask("reload")
+
+    @property
+    def engines(self):
+        return [self._engines.setdefault(engine["id"], _ProbeEngine(self, engine["id"]))
+                for engine in self.state()["engines"]]
+
+    @property
+    def matcher(self):
+        # One object per reload of the rules, so identity means "not reloaded".
+        return self._matchers.setdefault(self.state()["generation"], _ProbeMatcher(self))
+
+    def close(self):
+        self.process.stdin.close()
+        status = self.process.wait(timeout=5)
+        self.process.stdout.close()
+        return status
 
 
 @unittest.skipUnless(_RUN, "Run tools/test-ibus.sh for isolated real-IBus checks")
@@ -65,6 +194,13 @@ class IBusIntegration(unittest.TestCase):
                 raise AssertionError(f"The component registry did not discover {name}")
             if discovered[name].get_layout() != layout or discovered[name].get_language() != language:
                 raise AssertionError(f"The discovered {name} has the wrong language or layout")
+        cls.context = GLib.MainContext.default()
+        if _PROBE:
+            # The C engine owns the input method's name itself, as it does
+            # when IBus starts it; the daemon finds it through that name.
+            cls.factory = None
+            cls.runtime = _ProbeRuntime(_PROBE)
+            return
         cls.runtime = Runtime(popup=False)
         cls.factory = Factory(cls.bus, cls.runtime)
         if not cls.bus.request_name(BUS_NAME, 0):
@@ -76,10 +212,14 @@ class IBusIntegration(unittest.TestCase):
                                                    "MIT", "", "", layout))
         if not cls.bus.register_component(component):
             raise RuntimeError("Cannot register the isolated test component")
-        cls.context = GLib.MainContext.default()
 
     @classmethod
     def tearDownClass(cls):
+        if _PROBE:
+            status = cls.runtime.close()
+            if status:
+                raise AssertionError(f"The C engine ended with exit status {status}")
+            return
         for engine in tuple(cls.runtime.engines):
             engine.destroy()
         cls.factory.destroy()

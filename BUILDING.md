@@ -70,11 +70,14 @@ No administrator rights are required for the per-user application installation.
 
 ## The C core
 
-The app is being rebuilt in C so that it stays small in memory. The first
-part is `src/core`: the detection rules, the typing logic, settings, counters
-and word lists as a library with no dependencies beyond a C11 compiler and
-libc. The installed app still runs on Python until the engines and windows
-around the core are rebuilt too.
+The app is being rebuilt in C so that it stays small in memory. Two parts
+exist so far, and the installed app still runs on Python until the settings
+window, the command and the installer are rebuilt too:
+
+- `src/core`: the detection rules, the typing logic, settings, counters and
+  word lists as a library with no dependencies beyond a C11 compiler and libc.
+- `src/linux`: the IBus input-method engine on top of it. It needs the IBus
+  and GLib development files (`libibus-1.0-dev`, `libglib2.0-dev`).
 
 ```bash
 make                  # build/libmutecore.a and the check programs
@@ -82,6 +85,10 @@ make check            # the C checks (tests/c/test_core.c)
 make check-sanitize   # the same, plus damaged input for every reader,
                       # under AddressSanitizer and UBSan
 make compare          # every answer against the Python implementation
+
+make linux            # build/mute-engine and build/engine-probe
+make check-engine     # the engine inside a private IBus session
+make check-engine-sanitize
 ```
 
 The C core must behave exactly like the Python modules it was ported from.
@@ -105,6 +112,29 @@ to move to a newer Unicode version.
 
 The checks write only inside temporary folders of their own and stop if the
 settings folder would resolve anywhere else.
+
+### The engine checks
+
+`tools/test-ibus.sh` starts a private D-Bus and a private `ibus-daemon` with
+temporary folders, and types into a real IBus input context. The same 32
+checks run against both engines:
+
+```bash
+tools/test-ibus.sh                                        # the Python engine
+MUTE_ENGINE_PROBE=build/engine-probe tools/test-ibus.sh   # the C engine
+```
+
+`build/engine-probe` is the engine's own source built with a question-and-
+answer pipe on standard input (`tests/c/engine_probe.c`), so the checks can
+read the tracked word and the cooldown. `build/mute-engine`, the program that
+will be installed, has none of that.
+
+To measure an engine at rest in the same private session:
+
+```bash
+tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py build/mute-engine
+tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py /usr/bin/python3 run.py engine --ibus
+```
 
 ## Verification
 

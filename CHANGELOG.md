@@ -9,6 +9,10 @@ rebuilding the app in C so that it uses far less memory.
   exist as a small C library, `src/core`, checked against the Python
   implementation answer by answer. See "The C core" in
   [BUILDING.md](BUILDING.md).
+- The Linux input method exists in C as well (`src/linux`). At rest it holds
+  about 1 MiB of its own memory where the Python one holds about 17 MiB, and
+  it starts about ten times faster. It passes the same 32 checks in a private
+  IBus session as the Python engine.
 - Fixed: the total in the progress counters could read above its limit of one
   billion when a counter file was edited by hand.
 
