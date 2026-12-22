@@ -136,9 +136,47 @@ equal(calls.unexports, 1, 'transport must still be unexported');
         methods = {method.get("name"): [(arg.get("type"), arg.get("direction"))
                                         for arg in method.findall("arg")]
                    for method in interface.findall("method")}
-        self.assertEqual(methods, {"Show": [("u", "in"), ("b", "out")], "Hide": []})
+        self.assertEqual(methods, {"Show": [("u", "in"), ("b", "out")],
+                                   "Present": [("u", "in"), ("a{sv}", "in"), ("b", "out")], "Hide": []})
+        # The client sends the details first and falls back to the plain call.
+        client = (ROOT / "src/linux/modal.c").read_text(encoding="utf-8")
+        self.assertIn('"Present", g_variant_new("(ua{sv})"', client)
+        self.assertIn('"Show", g_variant_new("(u)"', client)
 
     @unittest.skipUnless(shutil.which("gjs"), "GJS parser is not installed")
+    def test_the_page_is_dropped_with_the_dialog_even_if_the_grab_fails(self):
+        source = (ASSETS / "extension.js").read_text()
+        handler = source.split("this.connect('destroy', () => {", 1)[1].split("});", 1)[0]
+        self.assertRegex(handler, r"try \{\s+this\.popModal\(\);\s+\} finally \{\s+this\._dropPage\(\);\s+\}")
+        # It is shown only once the grab is held, and an empty one is refused.
+        self.assertIn("new St.Widget({visible: false,", source)
+        self.assertIn("throw new Error('there is no monitor to draw on');", source)
+
+    def test_both_cooldown_pages_say_the_same_lines(self):
+        window = (ROOT / "src/linux/settings.c").read_text(encoding="utf-8")
+        table = window.split("static const char *const COOLDOWN_LINES[] = {", 1)[1].split("};", 1)[0]
+        in_window = [json.loads(line.strip().rstrip(",")) for line in table.splitlines() if line.strip().startswith('"')]
+        shell = (ASSETS / "extension.js").read_text(encoding="utf-8")
+        table = shell.split("const LINES = [", 1)[1].split("];", 1)[0]
+        in_shell = [line.strip().rstrip(",")[1:-1].replace("\\'", "'") for line in table.splitlines() if line.strip()]
+        self.assertEqual(in_shell, in_window)
+        self.assertEqual(len(set(in_window)), len(in_window))
+        self.assertGreaterEqual(len(in_window), 5)
+
+    @unittest.skipUnless(shutil.which("gjs"), "GJS runtime is not installed")
+    def test_details_of_the_cooldown_are_read_as_bounded_whole_numbers(self):
+        self._run_search_entry_case('''
+equal(count({today: 3}, 'today'), 3, 'a plain number');
+equal(count({today: {unpack() { return 7; }}}, 'today'), 7, 'a packed number');
+equal(count({today: {unpack() { return 'seven'; }}}, 'today'), 0, 'text is not a count');
+equal(count({today: -4}, 'today'), 0, 'never negative');
+equal(count({today: 5e12}, 'today'), 1000000000, 'never beyond the limit');
+equal(count({today: 2.9}, 'today'), 2, 'whole');
+equal(count({}, 'today'), 0, 'missing');
+equal(count(undefined, 'today'), 0, 'no details at all');
+equal(noise(1) >= 0 && noise(1) < 1 && noise(1) === noise(1) && noise(1) !== noise(2), true, 'repeatable noise');
+''')
+
     def test_extension_is_valid_gjs_es_module_syntax(self):
         # Parse with the installed SpiderMonkey/GJS engine without importing or
         # executing Shell modules. This verifies syntax, not a live modal grab.

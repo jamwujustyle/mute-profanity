@@ -151,6 +151,20 @@ class GnomeRuntimeTests(unittest.TestCase):
                 self.assertEqual((True,), call("Show", GLib.Variant("(u)", (1,)), "(b)"))
                 self.assertEqual((), call("Hide"))
                 self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
+                # The same with the strike and the counters the page shows, and
+                # with details that are not numbers at all.
+                details = {name: GLib.Variant("u", value) for name, value in
+                           (("strikes", 3), ("base", 8), ("counted", 1), ("today", 4), ("week", 9),
+                            ("best", 12), ("total", 30))}
+                self.assertEqual((True,), call("Present", GLib.Variant("(ua{sv})", (2, details)), "(b)"))
+                self.assertEqual((True, True), call("Probe", response="(bbuuuu)")[:2])
+                self.assertEqual((), call("Hide"))
+                odd = {"strikes": GLib.Variant("s", "many"), "today": GLib.Variant("d", -2.5),
+                       "counted": GLib.Variant("b", True), "unknown": GLib.Variant("as", ["x"])}
+                self.assertEqual((True,), call("Present", GLib.Variant("(ua{sv})", (1, odd)), "(b)"))
+                self.assertEqual((True, True), call("Probe", response="(bbuuuu)")[:2])
+                self.assertEqual((), call("Hide"))
+                self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
                 probe = os.environ.get("MUTE_MODAL_PROBE")
                 if probe:
                     # The same calls from the C client that the engine is built with.
@@ -162,6 +176,9 @@ class GnomeRuntimeTests(unittest.TestCase):
                     self.assertEqual(client("show", "1.2"), "true")
                     self.assertEqual((True, True), call("Probe", response="(bbuuuu)")[:2])
                     self.assertEqual(client("hide"), "true")
+                    self.assertEqual(client("present", "2", "2", "8", "4", "9", "12"), "true")
+                    self.assertEqual((True, True), call("Probe", response="(bbuuuu)")[:2])
+                    self.assertEqual(client("hide"), "true")
                     self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
                     self.assertEqual(client("show", "nan"), "false")
                     self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
@@ -169,10 +186,11 @@ class GnomeRuntimeTests(unittest.TestCase):
                     self.assertEqual(client("disable"), "true")
                     self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
                     self.assertEqual(client("enable"), "true")
-                    print("C client: availability, Show, Hide and release on disable passed.")
+                    print("C client: availability, Show, Present, Hide and release on disable passed.")
                 log.flush()
                 output = log_path.read_text()
                 for failure in ("Mute cooldown cleanup failed", "Mute cooldown was closed after a dialog error",
+                                "Mute cooldown page could not be", "has been already disposed",
                                 "JS ERROR: Extension mute-profanity@local", "Error: Mute"):
                     self.assertNotIn(failure, output)
                 version = subprocess.run(["gnome-shell", "--version"], capture_output=True, text=True,

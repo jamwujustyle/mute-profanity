@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/cooldown.png" width="100%" alt="The cooldown screen: Watch your language. Profanity blocked. Take a breath and rephrase. Try again in 6 seconds. Emergency pause: Ctrl+Shift+F12.">
+  <img src="docs/images/cooldown.png" width="100%" alt="The cooldown screen: a ring counting down from 8 seconds with the symbols # @ $ % & ! flying out of it, then Watch your language, a line asking to rephrase, Try again in 8 seconds, and three counters: 3 today, 7 in the last 7 days, clean-day record 11.">
 </p>
 
 Mute is a small guard for your own typing on Windows and Ubuntu GNOME. When you
@@ -146,8 +146,13 @@ click also ends the word on Windows, so a Send button does not bypass the
 check there. Paste, application-generated completion and editing existing text
 have separate limits.
 
-**The cooldown** is in English. It covers the monitors and blocks normal
-mouse/keyboard interaction until it expires. It releases automatically; it does
+**The cooldown** is in English. On Linux the page shows a ring that empties
+as the seconds run out, the swear word flying apart into `#@$%&!`, a line that
+changes with every reaction, and your counters: reactions today, in the last
+seven days, and your clean-day record. A quick repeat is labelled as a strike
+and the ring turns from amber to red. With animations switched off in the
+system settings the page stays still and only counts down. It covers the
+monitors and blocks normal mouse/keyboard interaction until it expires. It releases automatically; it does
 not suspend the operating system or its background work. On Linux no key
 dismisses it: it ends by itself, after 60 seconds at most, and pausing the
 filter is a deliberate step, the Pause button in Settings or `profanity pause`.
@@ -230,8 +235,8 @@ separate concerns.
 
 ## Progress counters
 
-The guard counts its reactions per day so that Settings and `profanity stats`
-can show today, the last seven days, the total, the days since the last
+The guard counts its reactions per day so that Settings, the cooldown page and
+`profanity stats` can show today, the last seven days, the total, the days since the last
 reaction and the longest clean run. `stats.json`, beside the settings file,
 holds dates and numbers only: no word, no application and no time of day.
 **Count reactions** turns it off, and **Reset counters** or
@@ -356,6 +361,8 @@ Typed text is never logged, saved or transmitted. Only the current bounded word
 is retained and cleared after checking/reset. Saved files contain your settings,
 explicitly added vocabulary and, unless you turn them off, the daily reaction
 counts described above. No word that was typed or blocked is ever stored.
+The cooldown page receives numbers only: the seconds, the strike and the
+counters.
 Idle runtimes block in native event loops. Countdown timers exist only while a
 warning is visible; settings windows have their own short-lived status refresh.
 

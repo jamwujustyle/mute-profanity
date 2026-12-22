@@ -568,7 +568,8 @@ class LinuxPrograms(unittest.TestCase):
     def test_settings_program_reports_its_version_and_refuses_bad_arguments(self):
         program = STAGE / "bin/mute-settings"
         self.assertEqual(self.run_program(program, "--version").stdout, f"Mute {VERSION}\n")
-        for arguments in (("--bogus",), ("--intervention", "soon"), ("--intervention", "inf"), ("extra",)):
+        for arguments in (("--bogus",), ("--intervention", "soon"), ("--intervention", "inf"), ("extra",),
+                          ("--intervention", "3", "--strike", "0"), ("--strike", "two"), ("--strike",)):
             with self.subTest(arguments=arguments):
                 result = self.run_program(program, *arguments)
                 self.assertEqual(result.returncode, 2)
