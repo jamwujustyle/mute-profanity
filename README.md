@@ -1,23 +1,58 @@
-# Mute / Тише
+<p align="center">
+  <img src="assets/mute-profanity.svg" width="104" height="104" alt="">
+</p>
 
-A small, offline Russian/English profanity guard for Windows and Ubuntu GNOME.
-No AI, account, API key, subscription, network connection, or paid service is
-needed at runtime. Settings can stay closed: the input guard runs separately.
+<h1 align="center">Mute / Тише</h1>
 
-By default, a match triggers **immediately while typing**, blocks the matching
-key and starts an escalating **8 → 16 → 32 → 60 second** cooldown. The warning
-is in **English**. The desktop cooldown covers the monitors and blocks normal
-mouse/keyboard interaction until it expires. It releases automatically; it does
-not suspend the operating system or its background work.
+<p align="center">
+  <b>Catches Russian and English swear words as you type<br>
+  and makes you pause before you go on.</b>
+</p>
 
-Numbers never trigger it, and neither does a word that is still on its way to
-an ordinary one: `455`, `assume` and `себя` pass, `asshole` is stopped at once,
-and a bare `ass` is stopped when the word ends.
+<p align="center">
+  <a href="https://github.com/jamwujustyle/mute-profanity/actions/workflows/tests.yml"><img src="https://github.com/jamwujustyle/mute-profanity/actions/workflows/tests.yml/badge.svg?branch=master" alt="Tests"></a>
+  <a href="https://github.com/jamwujustyle/mute-profanity/releases/latest"><img src="https://img.shields.io/github/v/release/jamwujustyle/mute-profanity?label=release&color=345f51" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Ubuntu%20GNOME%20%C2%B7%20Windows-345f51" alt="Platforms: Ubuntu GNOME and Windows">
+  <img src="https://img.shields.io/badge/runs-offline-345f51" alt="Runs offline">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/jamwujustyle/mute-profanity?color=345f51" alt="MIT license"></a>
+</p>
 
-**Ctrl+Shift+F12** dismisses the cooldown and pauses filtering, for five minutes
-unless you set another length. OS emergency controls remain available. After
-five minutes without another match, the next penalty returns to its base
-duration.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-it-reacts-to">What it reacts to</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#terminal-commands">Commands</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#кратко-по-русски">По-русски</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/cooldown.png" width="92%" alt="The cooldown screen: Watch your language. Profanity blocked. Take a breath and rephrase. Try again in 6 seconds. Emergency pause: Ctrl+Shift+F12.">
+</p>
+
+Mute is a small guard for your own typing on Windows and Ubuntu GNOME. When you
+start typing a swear word it blocks the key, removes the word where it can and
+covers the screen for a few seconds. No AI, account, API key, subscription,
+network connection or paid service is needed at runtime.
+
+## What it does
+
+- **Stops the word while you type it.** The reaction comes before Space, Enter
+  or Send. The matching key is blocked and the letters already typed are erased
+  where the application allows it.
+- **Makes you wait.** A cooldown covers the monitors and blocks normal mouse
+  and keyboard input for **8 → 16 → 32 → 60 seconds** on quick repeats, then
+  releases by itself. **Ctrl+Shift+F12** dismisses it and pauses the filter.
+- **Leaves ordinary text alone.** Numbers never trigger it, and neither does a
+  word that is still on its way to an ordinary one: `455`, `assume` and `себя`
+  pass.
+- **Knows Russian and English**, with inflections, transliteration and masked
+  spellings such as `sh1t` and `a$$hole`. You can add allowed words, blocked
+  words and whole dictionaries for other languages.
+- **Stays on your machine.** Typed text is never logged, saved or sent
+  anywhere. Only the word being typed is kept in memory.
+- **Shows your progress.** Reactions per day, days without one and your longest
+  clean run, stored as dates and numbers only.
 
 ## Install
 
@@ -25,7 +60,7 @@ You do not need this repository to use the app. Each
 [release](https://github.com/jamwujustyle/mute-profanity/releases/latest) has
 the downloads, and installing copies the app into your own profile.
 
-**Ubuntu GNOME**, one line, no sudo:
+**Ubuntu GNOME (46 to 50)**, one line, no sudo:
 
 ```bash
 wget -qO- https://github.com/jamwujustyle/mute-profanity/releases/latest/download/install.sh | sh
@@ -47,101 +82,13 @@ If the system libraries are missing, the installer names them and stops:
 `sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ibus-1.0 ibus`.
 
 **Windows 10/11, 64-bit:** download `Mute-Windows-x64.zip` from the same
-release page, extract it and open **Mute.exe**.
+release page, extract it and open **Mute.exe**. No Python installation or
+administrator rights are needed.
 
-The sections below describe each platform in detail.
+[Ubuntu GNOME](#ubuntu-gnome) and [Windows](#windows) below describe each
+platform in detail.
 
-## Windows 10/11, 64-bit
-
-Use the portable `Mute-Windows-x64.zip` build, extract it, and open **Mute.exe**.
-Click **Start in background**, then close Settings. This installs the app for
-your user, adds a Start-menu shortcut and enables startup at sign-in. No Python
-installation or administrator rights are needed for the packaged executable.
-**Stop filtering** removes automatic startup and stops the hooks.
-
-To update, stop filtering and close the old Mute windows. Open the new download
-and click **Start in background**. Your settings and dictionaries are kept.
-
-The Windows backend uses native keyboard/mouse hooks and the active keyboard
-layout. It supports Russian/English input without switching to a special input
-method. The source launcher `start-windows.cmd` is also available when Python
-3.14, including Tk, is installed.
-
-Wine smoke tests do not replace testing on native Windows, elevated applications,
-multiple physical monitors and different keyboard layouts. See the limitations
-below and the build/verification notes.
-
-## Ubuntu GNOME (GNOME 46 to 50)
-
-The one-line installer above is the usual way. To install by hand, extract
-`Mute-Linux.zip` and run **install-linux.sh**, which installs and turns the
-filter on, or from this folder:
-
-```bash
-/usr/bin/python3 run.py install
-/usr/bin/python3 run.py enable
-```
-
-Installation is per-user, without sudo. It replaces standard US/RU sources with
-**Тише EN** and **Тише RU**, preserving source order and other layouts.
-**Super+Space** still switches language. IBus starts the guard when its source
-is selected, including after login. Closing Settings does not stop it.
-
-The GNOME companion provides the **whole-desktop input grab**. GNOME cannot
-hot-load a newly installed local extension: **sign out and back in once** after
-activation. The installer stages and enables only this app's extension. It does
-not log you out, enable unsafe Shell evaluation or change the global switch for
-other extensions. If user extensions are disabled globally, enable this one in
-GNOME's Extensions settings before relying on whole-desktop blocking.
-
-Before the companion is loaded, filtering and the English full-screen GTK
-warning still work. On Wayland that fallback cannot guarantee a global input
-grab. On X11 it attempts a keyboard/pointer seat grab and releases it on expiry.
-Other Linux desktop environments and GNOME versions are not currently supported
-by the automatic installer.
-
-Open **Тише / Mute** to configure it. Settings follow the system language,
-English or Russian, and **Interface language** switches it. The top status
-distinguishes a saved enabled preference, a selected guarded source, and
-pending GNOME desktop blocking.
-
-The installer adds these terminal commands; their output is in English:
-
-```bash
-profanity off            # stop filtering and restore ordinary US/RU sources
-profanity on             # enable filtering and clear any temporary pause
-profanity status         # show whether the input guard is active
-profanity pause          # pause for the saved length (five minutes by default)
-profanity pause 30       # pause for 30 minutes
-profanity resume         # end the pause
-profanity check assume   # say what the current rules do with a word
-profanity allow scunthorpe    # never block these words
-profanity block darn 'heck*'  # always block these; * covers every word that starts so
-profanity forget darn    # remove words from both personal lists
-profanity words          # list the allowed and blocked words
-profanity stats          # reaction counters; --reset deletes them
-profanity settings       # open Settings
-```
-
-Running `profanity` without arguments shows status. If a terminal has not picked
-up the command yet, use `~/.local/bin/profanity` or open a new terminal.
-`check` answers `Allowed.`, `Blocked immediately (…)` or `Blocked when the word
-ends (…)` and exits with 1 for a blocked word; it saves nothing.
-
-```bash
-/usr/bin/python3 run.py settings
-/usr/bin/python3 run.py doctor
-/usr/bin/python3 run.py pause
-/usr/bin/python3 run.py disable
-/usr/bin/python3 run.py uninstall
-```
-
-`disable` restores ordinary US/RU sources and leaves other layouts in place.
-Uninstall keeps your dictionaries and settings. If the system libraries are
-missing, Ubuntu's packages are `python3-gi`, `gir1.2-gtk-3.0`,
-`gir1.2-ibus-1.0` and `ibus`.
-
-## Immediate feedback and exceptions
+## What it reacts to
 
 **React immediately / Мгновенная реакция** is on by default. It reacts before
 Space, Enter or Send, but only to a **settled** match: the letters so far match
@@ -155,6 +102,19 @@ ordinary word.
 | `assume`, `себя`, `соскучился`, `хулиган` | never stopped |
 | `455`, `361`, `2024`, `a55`, `0xA55`, `e6` | never stopped: a number, a model name or an identifier is not a word |
 | `sh1t`, `a$$hole`, `f.u.c.k` | caught like the plain spelling: digits and symbols inside a word are still read as letters |
+
+You can ask what the current rules do with any word. Nothing is saved:
+
+```console
+$ profanity check assume
+Allowed.
+$ profanity check 455
+Allowed.
+$ profanity check asshole
+Blocked immediately (English profanity).
+$ profanity check ass
+Blocked when the word ends (English profanity).
+```
 
 Digits count as letters only inside a word that has at least three real letters
 and more letters than digits. Shorter digit spellings such as `6ля` are
@@ -179,36 +139,53 @@ click also ends the word on Windows, so a Send button does not bypass the
 check there. Paste, application-generated completion and editing existing text
 have separate limits.
 
-Add a **full innocent word** to Allowed words if a rule ever catches it. While
-input is the beginning of an explicit exception, the reaction waits.
+**The cooldown** is in English. It covers the monitors and blocks normal
+mouse/keyboard interaction until it expires. It releases automatically; it does
+not suspend the operating system or its background work. **Ctrl+Shift+F12**
+dismisses the cooldown and pauses filtering, for five minutes unless you set
+another length. OS emergency controls remain available. After five minutes
+without another match, the next penalty returns to its base duration.
+
+## Settings
+
+<img src="docs/images/settings.png" align="right" width="40%" alt="The settings window on Ubuntu GNOME: a status line, then switches for the filter, immediate reaction, erasing the blocked word, the pause after a swear word, longer pauses on repeats, the warning sound, Russian and English profanity and abbreviations. Everything is at its default.">
+
+Open **Тише / Mute** from the applications menu, or run `profanity settings`.
+Settings can stay closed: the input guard runs separately. The window follows
+the system language, English or Russian, and **Interface language** switches
+it.
+
+- **Filter enabled** turns the guard on and off.
+- **React immediately** and **Erase the blocked word** are described above.
+- **Pause after a swear word** sets the base cooldown, and **Lengthen the
+  pause on repeats** the escalation.
+- **Warning sound** plays the system beep when the cooldown starts.
+- **Russian profanity** and **English profanity** switch the built-in rules.
+- **Abbreviations** (`wtf`, `stfu`, `omfg`, `нах`, `пох`, `хз` and similar)
+  are off by default.
+- **Allowed words** and **My blocked words** are your personal lists.
+- **Progress** shows the counters and can reset them.
+- **Pause length** is used by the Pause button and Ctrl+Shift+F12.
+- **Check a word** shows what the current rules do with any word without
+  saving it.
+
+On Windows, pause filtering before entering prohibited vocabulary in the
+Settings editors or the word check.
+
+<br clear="right">
+
+## Your own words and dictionaries
+
+Add a **full innocent word** to **Allowed words** if a rule ever catches it.
+While input is the beginning of an explicit exception, the reaction waits.
 
 **My blocked words** takes whole words; a word blocked this way is stopped at
 its boundary. End an entry with `*` (at least three characters before it) to
 block every word that starts that way: `darn*` stops `darn`, `darned` and
 `darnit` as soon as `darn` is typed.
 
-**Abbreviations** (`wtf`, `stfu`, `omfg`, `нах`, `пох`, `хз` and similar) are
-off by default; turn them on in Settings.
-
-Settings also control the base cooldown, escalation, warning sound, Russian and
-English rules, the pause length used by the Pause button and Ctrl+Shift+F12,
-and the interface language. **Check a word** shows what the current rules do
-with any word without saving it. On Windows, pause filtering before entering
-prohibited vocabulary in the Settings editors or the word check.
-
-## Progress counters
-
-The guard counts its reactions per day so that Settings and `profanity stats`
-can show today, the last seven days, the total, the days since the last
-reaction and the longest clean run. `stats.json`, beside the settings file,
-holds dates and numbers only: no word, no application and no time of day.
-**Count reactions** turns it off, and **Reset counters** or
-`profanity stats --reset` deletes what was counted.
-
-## Extensible dictionaries
-
-Open **Open dictionary folder / Открыть словари** and drop in a UTF-8 `*.txt`
-file, such as `es.txt`. Use one word per line:
+For a whole vocabulary, open **Open dictionary folder / Открыть словари** and
+drop in a UTF-8 `*.txt` file, such as `es.txt`. Use one word per line:
 
 ```text
 # Invented examples, not a required vocabulary
@@ -240,7 +217,125 @@ words needs no code changes. On Linux, adding a keyboard layout other than
 US/RU also needs an IBus engine descriptor; vocabulary and keyboard layout are
 separate concerns.
 
-## Coverage and privacy
+## Progress counters
+
+The guard counts its reactions per day so that Settings and `profanity stats`
+can show today, the last seven days, the total, the days since the last
+reaction and the longest clean run. `stats.json`, beside the settings file,
+holds dates and numbers only: no word, no application and no time of day.
+**Count reactions** turns it off, and **Reset counters** or
+`profanity stats --reset` deletes what was counted.
+
+## Ubuntu GNOME
+
+For GNOME 46 to 50. The one-line installer above is the usual way. To install
+by hand, extract `Mute-Linux.zip` and run **install-linux.sh**, which installs
+and turns the filter on, or from this folder:
+
+```bash
+/usr/bin/python3 run.py install
+/usr/bin/python3 run.py enable
+```
+
+Installation is per-user, without sudo. It replaces standard US/RU sources with
+**Тише EN** and **Тише RU**, preserving source order and other layouts.
+**Super+Space** still switches language. IBus starts the guard when its source
+is selected, including after login. Closing Settings does not stop it.
+
+> [!IMPORTANT]
+> **Sign out and back in once** after turning the filter on for the first
+> time. GNOME cannot hot-load a newly installed local extension, and the
+> whole-desktop cooldown needs it.
+
+The GNOME companion provides the **whole-desktop input grab**. The installer
+stages and enables only this app's extension. It does not log you out, enable
+unsafe Shell evaluation or change the global switch for other extensions. If
+user extensions are disabled globally, enable this one in GNOME's Extensions
+settings before relying on whole-desktop blocking.
+
+Before the companion is loaded, filtering and the English full-screen GTK
+warning still work. On Wayland that fallback cannot guarantee a global input
+grab. On X11 it attempts a keyboard/pointer seat grab and releases it on expiry.
+Other Linux desktop environments and GNOME versions are not currently supported
+by the automatic installer.
+
+In Settings, the top status distinguishes a saved enabled preference, a
+selected guarded source, and pending GNOME desktop blocking.
+
+### Terminal commands
+
+The installer adds these terminal commands; their output is in English:
+
+```bash
+profanity off            # stop filtering and restore ordinary US/RU sources
+profanity on             # enable filtering and clear any temporary pause
+profanity status         # show whether the input guard is active
+profanity pause          # pause for the saved length (five minutes by default)
+profanity pause 30       # pause for 30 minutes
+profanity resume         # end the pause
+profanity check assume   # say what the current rules do with a word
+profanity allow scunthorpe    # never block these words
+profanity block darn 'heck*'  # always block these; * covers every word that starts so
+profanity forget darn    # remove words from both personal lists
+profanity words          # list the allowed and blocked words
+profanity stats          # reaction counters; --reset deletes them
+profanity settings       # open Settings
+```
+
+Running `profanity` without arguments shows status. If a terminal has not picked
+up the command yet, use `~/.local/bin/profanity` or open a new terminal.
+`check` answers `Allowed.`, `Blocked immediately (…)` or `Blocked when the word
+ends (…)` and exits with 1 for a blocked word; it saves nothing.
+
+From an unpacked download or a clone, the same commands run through `run.py`:
+
+```bash
+/usr/bin/python3 run.py settings
+/usr/bin/python3 run.py doctor
+/usr/bin/python3 run.py pause
+/usr/bin/python3 run.py disable
+/usr/bin/python3 run.py uninstall
+```
+
+`disable` restores ordinary US/RU sources and leaves other layouts in place.
+Uninstall keeps your dictionaries and settings. If the system libraries are
+missing, Ubuntu's packages are `python3-gi`, `gir1.2-gtk-3.0`,
+`gir1.2-ibus-1.0` and `ibus`.
+
+## Windows
+
+For Windows 10/11, 64-bit. Use the portable `Mute-Windows-x64.zip` build,
+extract it, and open **Mute.exe**. Click **Start in background**, then close
+Settings. This installs the app for your user, adds a Start-menu shortcut and
+enables startup at sign-in. No Python installation or administrator rights are
+needed for the packaged executable. **Stop filtering** removes automatic
+startup and stops the hooks.
+
+To update, stop filtering and close the old Mute windows. Open the new download
+and click **Start in background**. Your settings and dictionaries are kept.
+
+The Windows backend uses native keyboard/mouse hooks and the active keyboard
+layout. It supports Russian/English input without switching to a special input
+method. The source launcher `start-windows.cmd` is also available when Python
+3.14, including Tk, is installed.
+
+> [!NOTE]
+> The 0.3.0 executable was built on a Windows build machine, where its checks
+> passed, but it has not been tried on a real Windows desktop for this
+> release. Wine smoke tests do not replace testing on native Windows, elevated
+> applications, multiple physical monitors and different keyboard layouts. See
+> [Limits](#limits) and [VERIFICATION.md](VERIFICATION.md).
+
+## Privacy
+
+Typed text is never logged, saved or transmitted. Only the current bounded word
+is retained and cleared after checking/reset. Saved files contain your settings,
+explicitly added vocabulary and, unless you turn them off, the daily reaction
+counts described above. No word that was typed or blocked is ever stored.
+Idle runtimes block in native event loops. Countdown timers exist only while a
+warning is visible; settings windows have their own short-lived status refresh.
+
+## Limits
 
 There is **no measured 99% detection guarantee**. Built-in rules cover common
 Russian roots/inflections, English profanity/compounds, transliteration and some
@@ -271,17 +366,11 @@ covered. Native Win32 password Edit controls are bypassed; browser/custom
 password fields cannot reliably be identified through these hooks. Pause the
 guard for sensitive fields whose behavior has not been verified.
 
-Typed text is never logged, saved or transmitted. Only the current bounded word
-is retained and cleared after checking/reset. Saved files contain your settings,
-explicitly added vocabulary and, unless you turn them off, the daily reaction
-counts described above. No word that was typed or blocked is ever stored.
-Idle runtimes block in native event loops. Countdown timers exist only while a
-warning is visible; settings windows have their own short-lived status refresh.
-
 ## Building and checks
 
-See [BUILDING.md](BUILDING.md) for Windows executable and Linux ZIP packaging.
-The repository's [VERIFICATION.md](VERIFICATION.md) records observed results and
+See [BUILDING.md](BUILDING.md) for Windows executable and Linux ZIP packaging,
+and [CHANGELOG.md](CHANGELOG.md) for what each version changed. The
+repository's [VERIFICATION.md](VERIFICATION.md) records observed results and
 limits; it is not required to run a release package.
 
 ```bash
@@ -299,7 +388,36 @@ not type into your messages or change ordinary desktop input sources.
 `tools/audit.py` runs a word list through the rules and prints every ordinary
 word or number they would block, finished or mid-typing.
 
+## Contributing
+
+The most useful report is an ordinary word that got blocked, or a swear word
+that got through: [open an issue](https://github.com/jamwujustyle/mute-profanity/issues/new/choose)
+with what `profanity check <word>` prints. [CONTRIBUTING.md](.github/CONTRIBUTING.md)
+covers code changes, and [SECURITY.md](.github/SECURITY.md) how to report a
+privacy or security problem privately.
+
+## License
+
+[MIT](LICENSE).
+
 ## Кратко по-русски
+
+«Тише» ловит русскую и английскую брань прямо во время набора: блокирует
+клавишу, стирает начатое слово там, где приложение это позволяет, и на
+несколько секунд закрывает экран. Всё работает локально, без интернета,
+аккаунта и ИИ; набранный текст нигде не сохраняется.
+
+Установка в Ubuntu GNOME — одной строкой, без sudo:
+
+```bash
+wget -qO- https://github.com/jamwujustyle/mute-profanity/releases/latest/download/install.sh | sh
+```
+
+Фильтр остаётся выключенным, пока вы не выполните `profanity on` или не
+нажмёте кнопку запуска в настройках. Для Windows скачайте
+`Mute-Windows-x64.zip` со страницы
+[релиза](https://github.com/jamwujustyle/mute-profanity/releases/latest),
+распакуйте и откройте **Mute.exe**.
 
 Окно настроек можно закрыть: фильтр работает отдельно в фоне. По умолчанию он
 реагирует сразу, без пробела и Enter, но только когда слово уже не может стать
@@ -312,3 +430,11 @@ word or number they would block, finished or mid-typing.
 В GNOME один раз выйдите и войдите в сеанс после установки: это необходимо
 для загрузки расширения, блокирующего ввод на всём рабочем столе. Словари можно
 добавлять обычными UTF-8 файлами, по одному слову на строке.
+
+<details>
+<summary>Окно настроек на русском</summary>
+<br>
+<p align="center">
+  <img src="docs/images/settings-ru.png" width="60%" alt="Окно настроек на русском языке: строка состояния и переключатели фильтра, мгновенной реакции, стирания слова, паузы, звукового сигнала, русской и английской брани и сокращений.">
+</p>
+</details>

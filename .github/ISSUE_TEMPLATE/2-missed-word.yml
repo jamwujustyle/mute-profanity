@@ -1,0 +1,48 @@
+name: A swear word got through
+description: The filter did not react to a word or a spelling it should catch.
+title: "Missed: "
+labels: ["missed word"]
+body:
+  - type: input
+    id: typed
+    attributes:
+      label: What got through
+      description: The exact spelling you typed, including any digits or symbols.
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      options:
+        - Russian
+        - English
+        - Another language
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: What the word check says
+      description: Run `profanity check <word>` and paste what it prints. `Allowed.` means the rules miss it; anything else means the rules know it and the application let it through.
+      render: text
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Ubuntu GNOME
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: application
+    attributes:
+      label: Application
+      description: Where you typed it. Pasted text, voice input and some applications bypass the filter; the README lists these limits.
+  - type: input
+    id: version
+    attributes:
+      label: Mute version
+      description: What `profanity --version` prints, or the release you downloaded.
+      placeholder: 0.3.0

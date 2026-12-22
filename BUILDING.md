@@ -71,7 +71,9 @@ No administrator rights are required for the per-user application installation.
 ## Verification
 
 Normal unittest discovery runs portable policy, configuration, dictionary,
-installer and packaging checks. Platform integration checks opt in separately:
+installer and packaging checks. Every pull request and every push to `master`
+runs it on Ubuntu, and the Windows checks on Windows, through
+`.github/workflows/tests.yml`. Platform integration checks opt in separately:
 
 ```bash
 python3 -m unittest discover -s tests -v
