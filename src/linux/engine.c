@@ -166,7 +166,21 @@ static void runtime_intervene(int seconds)
     /* Counting is optional; a full disk must not weaken the reaction. */
     if (runtime.settings.track_stats)
         mute_stats_record(mute_day_today());
-    if (!runtime.popup || mute_modal_show(seconds) || runtime.popup_pid)
+    if (!runtime.popup)
+        return;
+    /* The page shows where this reaction stands: numbers, never the word. */
+    mute_modal_details details = {.strikes = runtime.cooldown.strikes > 0 ? (unsigned)runtime.cooldown.strikes : 1,
+                                  .base_seconds = (unsigned)runtime.settings.cooldown_seconds};
+    if (runtime.settings.track_stats) {
+        mute_stats_summary summary;
+        mute_stats_summary_for(mute_day_today(), &summary);
+        details.counted = summary.since[0] != '\0';
+        details.today = (unsigned long)summary.today;
+        details.week = (unsigned long)summary.week;
+        details.best_clean_days = (unsigned long)summary.best_clean_days;
+        details.total = (unsigned long)summary.total;
+    }
+    if (mute_modal_show(seconds, &details) || runtime.popup_pid)
         return;
     /* Without the Shell extension, a window of the settings program shows the cooldown. */
     gchar *self = g_file_read_link("/proc/self/exe", NULL);
@@ -174,9 +188,10 @@ static void runtime_intervene(int seconds)
         return;
     gchar *directory = g_path_get_dirname(self);
     gchar *program = g_build_filename(directory, MUTE_POPUP_PROGRAM, NULL);
-    gchar duration[16];
+    gchar duration[16], strike[16];
     g_snprintf(duration, sizeof(duration), "%d", seconds);
-    gchar *arguments[] = {program, (gchar *)"--intervention", duration, NULL};
+    g_snprintf(strike, sizeof(strike), "%u", details.strikes > 1000 ? 1000 : details.strikes);
+    gchar *arguments[] = {program, (gchar *)"--intervention", duration, (gchar *)"--strike", strike, NULL};
     GPid pid = 0;
     /* The auxiliary text still works when no window can be shown. */
     if (g_spawn_async(NULL, arguments, NULL,

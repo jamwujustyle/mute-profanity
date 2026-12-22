@@ -76,6 +76,10 @@ static void describe(mute_buffer *out)
         put_text(out, "title", gtk_window_get_title(GTK_WINDOW(self->window)));
         put_text(out, "subtitle", gtk_header_bar_get_subtitle(GTK_HEADER_BAR(header)));
         put_text(out, "status", gtk_label_get_text(GTK_LABEL(self->status)));
+        GtkStyleContext *banner = gtk_widget_get_style_context(self->status_box);
+        put_text(out, "status_state", gtk_style_context_has_class(banner, "active")   ? "active"
+                                      : gtk_style_context_has_class(banner, "paused") ? "paused"
+                                                                                      : "");
         put_text(out, "message", gtk_label_get_text(GTK_LABEL(self->message)));
         put_text(out, "stats", gtk_label_get_text(GTK_LABEL(self->stats_summary)));
         put_text(out, "test_result", gtk_label_get_text(GTK_LABEL(self->test_result)));
@@ -111,6 +115,12 @@ static void describe(mute_buffer *out)
         if (!popup->closed) {
             put_text(out, "popup_title", gtk_window_get_title(GTK_WINDOW(popup->surfaces[0])));
             put_text(out, "popup_countdown", gtk_label_get_text(GTK_LABEL(popup->countdowns[0])));
+            put_text(out, "popup_line", gtk_label_get_text(GTK_LABEL(popup->line)));
+            put_text(out, "popup_strike", popup->strike ? gtk_label_get_text(GTK_LABEL(popup->strike)) : "");
+            if (popup->tallied)
+                mute_buffer_format(out, "\"popup_tally\": [%ld, %ld, %ld], ", popup->tally[0], popup->tally[1],
+                                   popup->tally[2]);
+            put_flag(out, "popup_animated", popup->animated);
             put_flag(out, "popup_decorated", gtk_window_get_decorated(GTK_WINDOW(popup->surfaces[0])));
         }
     }
@@ -204,6 +214,9 @@ static gboolean run_command(gchar **fields, guint count)
         return set_value(shown, fields[1], fields[2]);
     } else if (!strcmp(command, "click") && count == 2 && window) {
         return press(shown, fields[1]);
+    } else if (!strcmp(command, "resize") && count == 3 && window) {
+        /* For the pictures in the documentation. */
+        gtk_window_resize(GTK_WINDOW(shown->window), atoi(fields[1]), atoi(fields[2]));
     } else if (!strcmp(command, "refresh") && window) {
         update_status(shown);
     } else if (!strcmp(command, "desktop") && count == 2) {
@@ -213,8 +226,8 @@ static gboolean run_command(gchar **fields, guint count)
     } else if (!strcmp(command, "activation") && count > 1) {
         g_strfreev(fake_command);
         fake_command = g_strdupv(fields + 1);
-    } else if (!strcmp(command, "popup") && count == 2) {
-        popup = show_intervention(g_ascii_strtod(fields[1], NULL));
+    } else if (!strcmp(command, "popup") && (count == 2 || count == 3)) {
+        popup = show_intervention(g_ascii_strtod(fields[1], NULL), count == 3 ? atoi(fields[2]) : 1);
     } else if (!strcmp(command, "popup-key") && count == 3 && popup && !popup->closed) {
         GdkEventKey event;
         memset(&event, 0, sizeof(event));

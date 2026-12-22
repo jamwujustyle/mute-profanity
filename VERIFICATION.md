@@ -1,5 +1,84 @@
 # Verification
 
+## 22 December 2026 — Linux: the settings window's new look (unreleased)
+
+The settings window gains the app's mark with the heading and the version, a
+status line coloured by the state of the filter, and headings over the groups
+of switches. No setting, text key or saved file changed. Observed on Ubuntu
+26.04.1 (x86-64, GTK 3.24). Nothing was installed or switched on in the
+desktop session.
+
+### Checks
+
+- `make check`: 567 core checks, none failed.
+- `make check-settings`: 28 window checks in a private display, passed; again
+  under AddressSanitizer and UBSan, passed. New: the status line is neutral
+  before the filter is set up, green when its source is active, amber while
+  paused, and neutral again when the filter is switched off.
+- `make check-engine`: 32 checks in a private IBus session, passed. This run
+  is on the merged cooldown page as well.
+- `tools/test-linux.sh`: 46 installation checks, passed.
+- `python3 -m unittest discover -s tests`: 294 run, all passed; 107 need a
+  display or a private session and are covered by the runners above.
+
+### Looked at
+
+- The window in a private X display, light with English texts and dark with
+  Russian texts, and at twice the scale for the pictures in the README, which
+  are retaken.
+
+### Not checked
+
+- A real desktop session, a high-contrast theme, and themes other than the
+  one of the test display.
+- `tools/test-gnome.sh` was not run again: the extension is unchanged.
+
+## 22 December 2026 — Linux: the new cooldown page (unreleased)
+
+The cooldown page is redrawn in both places it appears: the fallback window of
+`mute-settings` and the GNOME extension. The input method sends the strike and
+the counters with the cooldown. Observed on Ubuntu 26.04.1 (x86-64, GNOME
+Shell 50.1, GTK 3.24). Nothing was installed or switched on in the desktop
+session.
+
+### Checks
+
+- `make check`: 567 core checks, none failed.
+- `make check-engine`: 32 checks in a private IBus session, passed; again
+  under AddressSanitizer and UBSan, passed.
+- `make check-settings`: 27 window checks in a private display, passed; again
+  under AddressSanitizer and UBSan, passed. New: the counters and the strike
+  label, a different line for every reaction, no label and no counters on a
+  first strike with counting off, and a page that still counts down and closes
+  with animations switched off.
+- `tools/test-linux.sh`: 46 installation checks, passed; `mute-settings`
+  refuses a `--strike` that is not a whole number from 1.
+- `tools/test-gnome.sh` in a private headless GNOME Shell 50.1, passed: Show,
+  Present with the counters, Present with details that are not numbers,
+  expiry, Hide, and the programs' own client. The Shell log is checked for
+  page errors and for actors used after disposal.
+- `python3 -m unittest discover -s tests`: 293 run, all passed; 106 need a
+  display or a private session and are covered by the runners above. The two
+  pages are checked to carry the same lines.
+
+### Looked at
+
+- The fallback window in a private X display at 1280x800, 1760x760 and
+  1920x1200, at several moments of the entrance and of the countdown, for
+  strikes 1 to 3.
+- The extension's page in the private headless Shell at 1280x800 with
+  animations on, for strikes 1, 2 and 4, through D-Bus and through the
+  programs' own client. Its log stayed free of warnings.
+- The new client against the previous extension in the same Shell: the
+  cooldown is shown through the older call.
+
+### Not checked
+
+- A real desktop session, several monitors, and a monitor with a scale other
+  than 1.
+- GNOME Shell 46 to 49.
+- How smooth the animation is: the pictures show single moments.
+
 ## 22 December 2026 — Linux: the Ctrl+Shift+F12 shortcut removed (unreleased)
 
 The shortcut no longer pauses the filter or dismisses the cooldown: the input
