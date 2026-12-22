@@ -16,10 +16,11 @@ with an empty home folder and fails if any test writes into it.
 
 ### Checks
 
-- **248 ordinary checks**: 200 ran and passed, 48 display/session checks are
+- **261 ordinary checks**: 213 ran and passed, 48 display/session checks are
   skipped by normal discovery and run through the runners below. 73 of the
   ordinary checks cover the Windows policy, native adapters with simulated
-  Win32 calls, and the Windows settings logic.
+  Win32 calls, and the Windows settings logic. 13 cover the release installer,
+  against a local server and a throwaway home folder, and the release notes.
 - **32 real IBus integration checks passed** on a private D-Bus/IBus session.
   New here: ordinary words and numbers typed in immediate mode reach the
   application untouched; an ambiguous word is rejected when it ends; a blocked
@@ -41,6 +42,31 @@ with an empty home folder and fails if any test writes into it.
   a private Xvfb, in English and in Russian, and both screenshots were
   inspected. This shows that the window constructs and lays out; it says
   nothing about native Windows behaviour.
+
+### Release and installer
+
+Version 0.3.0 is the first published release. Pushing the tag `v0.3.0` ran the
+release workflow on GitHub, and every job passed:
+
+- the tag matched the code version and the changelog had its section;
+- on a Windows runner with Python 3.14, the 73 Windows checks passed and
+  PyInstaller built the executable;
+- on an Ubuntu runner, with its system Python, the 261 ordinary checks gave the
+  same result as above (213 passed, 48 skipped), the Linux package was built,
+  and `install.sh` installed that package into an empty home folder with no
+  session bus, after which the installed `profanity check` and
+  `profanity --version` answered;
+- `Mute-Linux.zip` (86,568 bytes), `Mute-Windows-x64.zip` (13,574,312 bytes),
+  `install.sh` and `SHA256SUMS` were attached to the release.
+
+Afterwards, from the published release: the downloaded `install.sh` was
+byte-identical to the one in the repository and matched its line in
+`SHA256SUMS`. Run in a throwaway home folder with no session bus, it passed a
+dry run and then a full install: it verified the download, installed
+`Mute 0.3.0`, the installed `profanity` command checked words correctly, and no
+temporary file was left behind. The same rehearsal done locally before the
+release also ran `profanity uninstall`, which removed every installed file.
+The real desktop was unchanged after each of these.
 
 ### False-positive audit
 
@@ -91,7 +117,12 @@ older finished-text path measured 8.11 µs per call for 0.2.0 here.
 - Typing in ordinary applications on a live desktop with the installed source.
   In particular, which applications report the text around the cursor, and so
   allow the blocked word to be erased on Linux, is unknown.
-- Anything on native Windows. No Windows or Wine build was made for 0.3.0.
+- Anything on a Windows desktop. The released executable was built on a
+  Windows runner, where the Windows checks also ran, but it was never started,
+  and no Wine smoke test was made for 0.3.0.
+- The installer in a real desktop session: turning the filter on after it
+  (`profanity on` or `--enable`), which changes input sources and needs the
+  session bus, and updating over a running older version.
 - The Chrome omnibox regression (`tools/test-chrome.py`) was not re-run; its
   `websocket` module was not available.
 - GNOME 47, 48 and 49.
