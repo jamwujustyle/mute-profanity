@@ -151,6 +151,25 @@ class GnomeRuntimeTests(unittest.TestCase):
                 self.assertEqual((True,), call("Show", GLib.Variant("(u)", (1,)), "(b)"))
                 self.assertEqual((), call("Hide"))
                 self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
+                probe = os.environ.get("MUTE_MODAL_PROBE")
+                if probe:
+                    # The same calls from the C client that the engine is built with.
+                    def client(*arguments):
+                        return subprocess.run([probe, *arguments], capture_output=True, text=True,
+                                              timeout=10).stdout.strip()
+
+                    self.assertEqual(client("available"), "true")
+                    self.assertEqual(client("show", "1.2"), "true")
+                    self.assertEqual((True, True), call("Probe", response="(bbuuuu)")[:2])
+                    self.assertEqual(client("hide"), "true")
+                    self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
+                    self.assertEqual(client("show", "nan"), "false")
+                    self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
+                    self.assertEqual(client("show", "0.2"), "true")
+                    self.assertEqual(client("disable"), "true")
+                    self.assertEqual((False, False), call("Probe", response="(bbuuuu)")[:2])
+                    self.assertEqual(client("enable"), "true")
+                    print("C client: availability, Show, Hide and release on disable passed.")
                 log.flush()
                 output = log_path.read_text()
                 for failure in ("Mute cooldown cleanup failed", "Mute cooldown was closed after a dialog error",

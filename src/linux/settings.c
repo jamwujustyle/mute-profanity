@@ -1,0 +1,945 @@
+/* On-demand native preferences and cooldown windows.
+
+   The input method runs separately. No window or timer exists while the
+   filter is quietly waiting for keyboard input. */
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <gtk/gtk.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "../core/config.h"
+#include "../core/files.h"
+#include "../core/matcher.h"
+#include "../core/stats.h"
+#include "../core/texts.h"
+#include "../core/unicode.h"
+#include "../core/version.h"
+#include "../core/wordlists.h"
+#include "../core/words.h"
+#include "desktop.h"
+#include "install.h"
+#include "modal.h"
+
+static const char STYLE[] =
+    ".page { padding: 22px; }\n"
+    ".page-title { font-size: 25px; font-weight: 700; }\n"
+    ".section-title { font-weight: 700; }\n"
+    ".muted { opacity: 0.72; }\n"
+    ".card { border: 1px solid alpha(@theme_fg_color, 0.13); border-radius: 10px;\n"
+    "        background-color: alpha(@theme_base_color, 0.65); }\n"
+    ".setting-row { padding: 10px 13px; }\n"
+    ".word-editor { padding: 8px; }\n"
+    ".status { padding: 12px; border-radius: 8px;\n"
+    "          background-color: alpha(@theme_selected_bg_color, 0.10); }\n"
+    ".intervention-title { font-size: 24px; font-weight: 700; }\n"
+    ".cooldown-screen { background-color: #18271f; }\n"
+    ".cooldown-screen label { color: #f2f6f2; }\n"
+    ".cooldown-screen .intervention-title { font-size: 42px; }\n";
+
+/* What the windows ask of the desktop. The checks replace these to show a
+   window in a chosen state without a real input method behind it. */
+static void (*inspect_desktop)(mute_desktop_status *status) = mute_desktop_inspect;
+static bool (*modal_available)(void) = mute_modal_available;
+static gchar **(*activation_command)(void);
+
+/* ---- small builders ---- */
+
+static GtkWidget *new_label(const char *text, gboolean muted)
+{
+    GtkWidget *label = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+    if (muted)
+        gtk_style_context_add_class(gtk_widget_get_style_context(label), "muted");
+    return label;
+}
+
+static GtkWidget *new_button(const char *label, GCallback callback, gpointer data, gboolean primary)
+{
+    GtkWidget *button = gtk_button_new_with_label(label);
+    g_signal_connect(button, "clicked", callback, data);
+    if (primary)
+        gtk_style_context_add_class(gtk_widget_get_style_context(button), "suggested-action");
+    return button;
+}
+
+static GtkWidget *new_card(void)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(box), "card");
+    return box;
+}
+
+static GtkWidget *new_switch(gboolean active)
+{
+    GtkWidget *toggle = gtk_switch_new();
+    gtk_switch_set_active(GTK_SWITCH(toggle), active);
+    return toggle;
+}
+
+static GtkWidget *new_spin(int low, int high, int value)
+{
+    GtkWidget *spin = gtk_spin_button_new_with_range(low, high, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), value);
+    gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(spin), TRUE);
+    gtk_entry_set_width_chars(GTK_ENTRY(spin), 3);
+    return spin;
+}
+
+/* A titled line in a card: the text on the left, the control on the right. */
+static void add_row(GtkWidget *card, GtkWidget *title, GtkWidget *control, const char *description)
+{
+    GList *children = gtk_container_get_children(GTK_CONTAINER(card));
+    if (children)
+        gtk_box_pack_start(GTK_BOX(card), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
+    g_list_free(children);
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 15);
+    gtk_style_context_add_class(gtk_widget_get_style_context(row), "setting-row");
+    GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    gtk_box_pack_start(GTK_BOX(text), title, FALSE, FALSE, 0);
+    if (description) {
+        GtkWidget *subtitle = new_label(description, TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(subtitle), 42);
+        gtk_box_pack_start(GTK_BOX(text), subtitle, FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(row), text, TRUE, TRUE, 0);
+    gtk_widget_set_valign(control, GTK_ALIGN_CENTER);
+    gtk_box_pack_end(GTK_BOX(row), control, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
+}
+
+static void set_label(GtkWidget *label, char *text)
+{
+    gtk_label_set_text(GTK_LABEL(label), text);
+    free(text);
+}
+
+/* "HH:MM" in local time. */
+static void clock_text(double moment, char text[8])
+{
+    time_t seconds = (time_t)moment;
+    struct tm local;
+    text[0] = '\0';
+    if (localtime_r(&seconds, &local))
+        strftime(text, 8, "%H:%M", &local);
+}
+
+/* ---- preferences ---- */
+
+typedef struct {
+    GtkWidget *window;
+    mute_settings settings;
+    mute_language language;
+    gboolean setup_pending;
+    guint status_timer;
+    GtkWidget *status, *setup_button, *enabled, *instant_trigger, *erase_blocked, *cooldown, *escalate, *beep;
+    GtkWidget *filter_ru, *filter_en, *filter_abbreviations, *allow_words, *extra_words, *track_stats;
+    GtkWidget *stats_summary, *reset_button, *pause_minutes, *ui_language, *test_entry, *test_result, *message;
+    GtkWidget *pause_button, *resume_button, *save_button;
+} Preferences;
+
+#define TR(key) mute_tr(self->language, MUTE_T_##key)
+
+static void refresh_status(Preferences *self);
+
+/* The lines of a word editor, split at every kind of line break. Free with g_strfreev. */
+static gchar **editor_lines(GtkWidget *view)
+{
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    gchar *text = gtk_text_buffer_get_text(buffer, &start, &end, TRUE);
+    GPtrArray *lines = g_ptr_array_new();
+    const gchar *line = text;
+    for (const gchar *cursor = text; *cursor; cursor = g_utf8_next_char(cursor)) {
+        gunichar character = g_utf8_get_char(cursor);
+        if ((character >= 0x0a && character <= 0x0d) || (character >= 0x1c && character <= 0x1e) || character == 0x85
+            || character == 0x2028 || character == 0x2029) {
+            g_ptr_array_add(lines, g_strndup(line, (gsize)(cursor - line)));
+            line = g_utf8_next_char(cursor);
+        }
+    }
+    g_ptr_array_add(lines, g_strdup(line));
+    g_ptr_array_add(lines, NULL);
+    g_free(text);
+    return (gchar **)g_ptr_array_free(lines, FALSE);
+}
+
+/* The settings as the window shows them, on top of what is saved now, so
+   that fields changed by the background process since the window opened
+   survive. False with a message when a personal word cannot be saved. */
+static gboolean read_settings(Preferences *self, mute_settings *out, char **problem)
+{
+    gchar **lines[2] = {editor_lines(self->allow_words), editor_lines(self->extra_words)};
+    char **cleaned[2] = {NULL, NULL};
+    size_t counts[2] = {0, 0};
+    mute_word_issue issue = MUTE_WORD_OK;
+    for (int index = 0; index < 2 && issue == MUTE_WORD_OK; index++)
+        issue = mute_words_clean((const char *const *)lines[index], g_strv_length(lines[index]), index == 1,
+                                 &cleaned[index], &counts[index]);
+    g_strfreev(lines[0]);
+    g_strfreev(lines[1]);
+    if (issue != MUTE_WORD_OK) {
+        *problem = mute_strdup(mute_tr(self->language, mute_tr_word_issue(issue)));
+        mute_words_free(cleaned[0], counts[0]);
+        return FALSE;
+    }
+    mute_settings_load(out);
+    out->enabled = gtk_switch_get_active(GTK_SWITCH(self->enabled));
+    out->instant_trigger = gtk_switch_get_active(GTK_SWITCH(self->instant_trigger));
+    out->erase_blocked = gtk_switch_get_active(GTK_SWITCH(self->erase_blocked));
+    out->cooldown_seconds = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(self->cooldown));
+    out->escalate = gtk_switch_get_active(GTK_SWITCH(self->escalate));
+    out->filter_ru = gtk_switch_get_active(GTK_SWITCH(self->filter_ru));
+    out->filter_en = gtk_switch_get_active(GTK_SWITCH(self->filter_en));
+    out->beep = gtk_switch_get_active(GTK_SWITCH(self->beep));
+    out->filter_abbreviations = gtk_switch_get_active(GTK_SWITCH(self->filter_abbreviations));
+    out->track_stats = gtk_switch_get_active(GTK_SWITCH(self->track_stats));
+    out->pause_minutes = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(self->pause_minutes));
+    const gchar *language = gtk_combo_box_get_active_id(GTK_COMBO_BOX(self->ui_language));
+    g_strlcpy(out->ui_language, language ? language : "auto", sizeof(out->ui_language));
+    mute_settings_set_words(&out->allow_words, &out->allow_count, (const char *const *)cleaned[0], counts[0]);
+    mute_settings_set_words(&out->extra_words, &out->extra_count, (const char *const *)cleaned[1], counts[1]);
+    mute_words_free(cleaned[0], counts[0]);
+    mute_words_free(cleaned[1], counts[1]);
+    mute_settings_validate(out);
+    return TRUE;
+}
+
+/* Save what the window shows; `paused_until` below zero leaves the pause as it is. */
+static gboolean persist(Preferences *self, double paused_until)
+{
+    mute_settings updated;
+    char *problem = NULL;
+    if (read_settings(self, &updated, &problem)) {
+        if (paused_until >= 0)
+            updated.paused_until = paused_until;
+        if (mute_settings_save(&updated)) {
+            mute_settings_free(&self->settings);
+            self->settings = updated;
+            refresh_status(self);
+            return TRUE;
+        }
+        problem = mute_strdup(g_strerror(errno));
+        mute_settings_free(&updated);
+    }
+    set_label(self->message, mute_tr_format(self->language, MUTE_T_SAVE_FAILED, "error", problem, NULL));
+    free(problem);
+    return FALSE;
+}
+
+static void save_clicked(GtkButton *button, gpointer data)
+{
+    (void)button;
+    Preferences *self = data;
+    if (persist(self, -1))
+        gtk_label_set_text(GTK_LABEL(self->message), TR(SAVED));
+}
+
+static void pause_clicked(GtkButton *button, gpointer data)
+{
+    (void)button;
+    Preferences *self = data;
+    int minutes = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(self->pause_minutes));
+    if (persist(self, mute_wall_clock() + minutes * 60.0)) {
+        gchar *count = g_strdup_printf("%d", minutes);
+        set_label(self->message, mute_tr_format(self->language, MUTE_T_PAUSED, "minutes", count, NULL));
+        g_free(count);
+    }
+}
+
+static void resume_clicked(GtkButton *button, gpointer data)
+{
+    (void)button;
+    Preferences *self = data;
+    if (persist(self, 0))
+        gtk_label_set_text(GTK_LABEL(self->message), TR(RESUMED));
+}
+
+static void pause_length_changed(GtkSpinButton *spin, gpointer data)
+{
+    Preferences *self = data;
+    gchar *count = g_strdup_printf("%d", gtk_spin_button_get_value_as_int(spin));
+    char *label = mute_tr_format(self->language, MUTE_T_PAUSE_BUTTON, "minutes", count, NULL);
+    gtk_button_set_label(GTK_BUTTON(self->pause_button), label);
+    free(label);
+    g_free(count);
+}
+
+static void refresh_stats(Preferences *self)
+{
+    mute_stats_summary summary;
+    mute_stats_summary_for(mute_day_today(), &summary);
+    if (!summary.since[0]) {
+        gtk_label_set_text(GTK_LABEL(self->stats_summary), TR(STATS_NONE));
+    } else {
+        gchar *today = g_strdup_printf("%ld", summary.today), *week = g_strdup_printf("%ld", summary.week);
+        gchar *total = g_strdup_printf("%ld", summary.total), *clean = g_strdup_printf("%ld", summary.clean_days);
+        gchar *best = g_strdup_printf("%ld", summary.best_clean_days);
+        char *counts = mute_tr_format(self->language, MUTE_T_STATS_COUNTS, "today", today, "week", week, "total", total, NULL);
+        char *runs = mute_tr_format(self->language, MUTE_T_STATS_CLEAN, "clean", clean, "best", best, NULL);
+        gchar *text = g_strconcat(counts, "\n", runs, NULL);
+        gtk_label_set_text(GTK_LABEL(self->stats_summary), text);
+        g_free(text);
+        free(counts);
+        free(runs);
+        g_free(today);
+        g_free(week);
+        g_free(total);
+        g_free(clean);
+        g_free(best);
+    }
+    gtk_widget_set_sensitive(self->reset_button, summary.since[0] != '\0');
+}
+
+static void reset_stats_clicked(GtkButton *button, gpointer data)
+{
+    (void)button;
+    Preferences *self = data;
+    mute_settings current;
+    mute_settings_load(&current);
+    gboolean done = mute_stats_reset(current.track_stats, mute_day_today());
+    mute_settings_free(&current);
+    if (!done) {
+        gtk_label_set_text(GTK_LABEL(self->message), g_strerror(errno));
+        return;
+    }
+    refresh_stats(self);
+    gtk_label_set_text(GTK_LABEL(self->message), TR(STATS_RESET_DONE));
+}
+
+static void refresh_status(Preferences *self)
+{
+    refresh_stats(self);
+    if (self->setup_pending) {
+        gtk_label_set_text(GTK_LABEL(self->status), TR(STATUS_LOADING));
+        gtk_widget_set_sensitive(self->setup_button, FALSE);
+        return;
+    }
+    mute_desktop_status activation;
+    inspect_desktop(&activation);
+    gboolean ready = activation.code == MUTE_DESKTOP_SOURCE_ACTIVE;
+    gboolean paused = self->settings.paused_until > mute_wall_clock();
+    if (!ready) {
+        gtk_label_set_text(GTK_LABEL(self->status), mute_desktop_message(&activation, self->language));
+    } else if (!self->settings.enabled) {
+        gtk_label_set_text(GTK_LABEL(self->status), TR(STATUS_DISABLED));
+    } else if (paused) {
+        char until[8];
+        clock_text(self->settings.paused_until, until);
+        set_label(self->status, mute_tr_format(self->language, MUTE_T_STATUS_PAUSED, "time", until, NULL));
+    } else if (modal_available()) {
+        gtk_label_set_text(GTK_LABEL(self->status), TR(STATUS_ACTIVE));
+    } else {
+        gchar *text = g_strconcat(TR(STATUS_ACTIVE), "\n", TR(STATUS_MODAL_PENDING), NULL);
+        gtk_label_set_text(GTK_LABEL(self->status), text);
+        g_free(text);
+    }
+    mute_desktop_status_clear(&activation);
+    gtk_widget_set_sensitive(self->setup_button, TRUE);
+    gtk_widget_set_visible(self->setup_button, !ready || !self->settings.enabled);
+    gtk_widget_set_sensitive(self->resume_button, paused);
+}
+
+static gboolean update_status(gpointer data)
+{
+    Preferences *self = data;
+    mute_settings_free(&self->settings);
+    mute_settings_load(&self->settings);
+    refresh_status(self);
+    return G_SOURCE_CONTINUE;
+}
+
+static void open_keyboard_clicked(GtkButton *button, gpointer data)
+{
+    (void)button;
+    Preferences *self = data;
+    gchar *arguments[] = {(gchar *)"gnome-control-center", (gchar *)"keyboard", NULL};
+    if (!g_spawn_async(NULL, arguments, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                       NULL, NULL, NULL, NULL))
+        gtk_label_set_text(GTK_LABEL(self->message), TR(KEYBOARD_FALLBACK));
+}
+
+static void open_dictionaries_clicked(GtkButton *button, gpointer data)
+{
+    (void)button;
+    Preferences *self = data;
+    char *directory = mute_wordlist_dir();
+    gchar *arguments[] = {(gchar *)"xdg-open", directory, NULL};
+    if (!mute_directory_create(directory)
+        || !g_spawn_async(NULL, arguments, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                          NULL, NULL, NULL, NULL))
+        set_label(self->message, mute_tr_format(self->language, MUTE_T_DICTIONARY_FOLDER, "path", directory, NULL));
+    free(directory);
+}
+
+static void activation_finished(GObject *source, GAsyncResult *result, gpointer data)
+{
+    Preferences *self = data;
+    GSubprocess *process = G_SUBPROCESS(source);
+    gchar *output = NULL, *errors = NULL;
+    GError *error = NULL;
+    self->setup_pending = FALSE;
+    gboolean finished = g_subprocess_communicate_utf8_finish(process, result, &output, &errors, &error);
+    if (!self->window) {
+        /* The window was closed while the filter was starting. */
+        g_clear_error(&error);
+    } else if (!finished) {
+        gtk_label_set_text(GTK_LABEL(self->message), error->message);
+        g_error_free(error);
+    } else if (g_subprocess_get_successful(process)) {
+        gtk_label_set_text(GTK_LABEL(self->message), TR(ACTIVATION_DONE));
+    } else {
+        const gchar *said = errors && *g_strstrip(errors) ? errors : output && *g_strstrip(output) ? output : TR(ACTIVATION_FAILED);
+        gtk_label_set_text(GTK_LABEL(self->message), said);
+    }
+    g_free(output);
+    g_free(errors);
+    if (self->window)
+        refresh_status(self);
+}
+
+/* The command that loads the input method and switches the sources. */
+static gchar **default_activation_command(void)
+{
+    gchar **command = g_new0(gchar *, 3);
+    command[0] = mute_install_sibling(MUTE_CLI_PROGRAM);
+    command[1] = g_strdup("on");
+    return command;
+}
+
+static void activate_clicked(GtkButton *button, gpointer data)
+{
+    (void)button;
+    Preferences *self = data;
+    if (self->setup_pending)
+        return;
+    gtk_switch_set_active(GTK_SWITCH(self->enabled), TRUE);
+    if (!persist(self, 0))
+        return;
+    gchar **command = activation_command ? activation_command() : default_activation_command();
+    GError *error = NULL;
+    GSubprocess *process = command[0] ? g_subprocess_newv((const gchar *const *)command,
+                                                          G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &error)
+                                      : NULL;
+    g_strfreev(command);
+    if (!process) {
+        gtk_label_set_text(GTK_LABEL(self->message), error ? error->message : TR(ACTIVATION_FAILED));
+        g_clear_error(&error);
+        return;
+    }
+    self->setup_pending = TRUE;
+    refresh_status(self);
+    g_subprocess_communicate_utf8_async(process, NULL, NULL, activation_finished, self);
+    g_object_unref(process);
+}
+
+/* What the rules shown in the window do with a word. Nothing is saved. */
+static void test_word(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    Preferences *self = data;
+    gchar *value = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(self->test_entry))));
+    if (!*value) {
+        gtk_label_set_text(GTK_LABEL(self->test_result), TR(TESTER_EMPTY));
+        g_free(value);
+        return;
+    }
+    mute_settings shown;
+    char *problem = NULL;
+    if (!read_settings(self, &shown, &problem)) {
+        set_label(self->test_result, mute_tr_format(self->language, MUTE_T_TESTER_FAILED, "error", problem, NULL));
+        free(problem);
+        g_free(value);
+        return;
+    }
+    char *directory = mute_wordlist_dir();
+    mute_wordlists *lists = mute_wordlists_new(directory);
+    mute_wordlists_reload(lists);
+    mute_matcher *matcher = mute_matcher_new(&shown, lists);
+    mute_text text = {0};
+    mute_utf8_decode(value, strlen(value), &text);
+    mute_verdict verdict = mute_judge(matcher, &shown, text.data, text.length);
+    if (!verdict.match) {
+        gtk_label_set_text(GTK_LABEL(self->test_result), TR(TESTER_ALLOWED));
+    } else {
+        char *rule = mute_tr_rule(self->language, verdict.match);
+        set_label(self->test_result, mute_tr_format(self->language, verdict.immediate ? MUTE_T_TESTER_BLOCKED_NOW
+                                                                                      : MUTE_T_TESTER_BLOCKED_END,
+                                                    "rule", rule, NULL));
+        free(rule);
+    }
+    mute_text_free(&text);
+    mute_matcher_free(matcher);
+    mute_wordlists_free(lists);
+    free(directory);
+    mute_settings_free(&shown);
+    g_free(value);
+}
+
+static GtkWidget *word_editor(GtkWidget *page, const char *title, const char *hint, char **words, size_t count)
+{
+    GtkWidget *section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+    GtkWidget *heading = new_label(title, FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(heading), "section-title");
+    gtk_box_pack_start(GTK_BOX(section), heading, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(section), new_label(hint, TRUE), FALSE, FALSE, 0);
+    GtkWidget *view = gtk_text_view_new();
+    /* These boxes hold words that the filter itself would stop: no input method here. */
+    g_object_set(view, "im-module", "gtk-im-context-simple", NULL);
+    GString *text = g_string_new(NULL);
+    for (size_t index = 0; index < count; index++)
+        g_string_append_printf(text, "%s%s", index ? "\n" : "", words[index]);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view)), text->str, -1);
+    g_string_free(text, TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(view), FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(view), "word-editor");
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(scroll), GTK_SHADOW_IN);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 66);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 100);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+    gtk_container_add(GTK_CONTAINER(scroll), view);
+    gtk_box_pack_start(GTK_BOX(section), scroll, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), section, FALSE, FALSE, 0);
+    return view;
+}
+
+/* A folding section with a button under its texts. Returns the content box. */
+static GtkWidget *expander(GtkWidget *page, const char *title, gboolean open)
+{
+    GtkWidget *section = gtk_expander_new(title);
+    gtk_expander_set_expanded(GTK_EXPANDER(section), open);
+    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_top(content, 10);
+    gtk_container_add(GTK_CONTAINER(section), content);
+    gtk_box_pack_start(GTK_BOX(page), section, FALSE, FALSE, 0);
+    return content;
+}
+
+static void preferences_destroyed(GtkWidget *window, gpointer data)
+{
+    (void)window;
+    Preferences *self = data;
+    if (self->status_timer)
+        g_source_remove(self->status_timer);
+    self->status_timer = 0;
+    self->window = NULL;
+    gtk_main_quit();
+}
+
+static Preferences *preferences_new(gboolean playground)
+{
+    Preferences *self = g_new0(Preferences, 1);
+    mute_settings_load(&self->settings);
+    self->language = mute_language_resolve(self->settings.ui_language);
+    const mute_settings *settings = &self->settings;
+
+    self->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(self->window), "Тише / Mute");
+    gtk_window_set_default_size(GTK_WINDOW(self->window), 600, 700);
+    gtk_widget_set_size_request(self->window, 470, 420);
+    gtk_window_set_position(GTK_WINDOW(self->window), GTK_WIN_POS_CENTER);
+    g_signal_connect(self->window, "destroy", G_CALLBACK(preferences_destroyed), self);
+    GtkWidget *header = gtk_header_bar_new();
+    gtk_header_bar_set_title(GTK_HEADER_BAR(header), "Тише / Mute");
+    gtk_header_bar_set_subtitle(GTK_HEADER_BAR(header), TR(SUBTITLE));
+    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
+    gtk_window_set_titlebar(GTK_WINDOW(self->window), header);
+
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_container_add(GTK_CONTAINER(self->window), outer);
+    GtkWidget *scroller = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_box_pack_start(GTK_BOX(outer), scroller, TRUE, TRUE, 0);
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
+    gtk_style_context_add_class(gtk_widget_get_style_context(page), "page");
+    gtk_container_add(GTK_CONTAINER(scroller), page);
+
+    GtkWidget *intro = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+    GtkWidget *title = new_label(TR(HEADING), FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(title), "page-title");
+    gtk_box_pack_start(GTK_BOX(intro), title, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(intro), new_label(TR(INTRO), TRUE), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(intro), new_label(TR(INTRO_DETAIL), TRUE), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), intro, FALSE, FALSE, 0);
+
+    self->status = new_label("", FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(self->status), "status");
+    gtk_box_pack_start(GTK_BOX(page), self->status, FALSE, FALSE, 0);
+    self->setup_button = new_button(TR(START_BUTTON), G_CALLBACK(activate_clicked), self, TRUE);
+    gtk_widget_set_halign(self->setup_button, GTK_ALIGN_START);
+    gtk_widget_set_no_show_all(self->setup_button, TRUE);
+    gtk_box_pack_start(GTK_BOX(page), self->setup_button, FALSE, FALSE, 0);
+
+    GtkWidget *behavior = new_card();
+    self->enabled = new_switch(settings->enabled);
+    add_row(behavior, new_label(TR(ENABLED), FALSE), self->enabled, NULL);
+    self->instant_trigger = new_switch(settings->instant_trigger);
+    add_row(behavior, new_label(TR(INSTANT), FALSE), self->instant_trigger, TR(INSTANT_HINT));
+    self->erase_blocked = new_switch(settings->erase_blocked);
+    add_row(behavior, new_label(TR(ERASE), FALSE), self->erase_blocked, TR(ERASE_HINT));
+    self->cooldown = new_spin(MUTE_COOLDOWN_MIN, MUTE_COOLDOWN_MAX, settings->cooldown_seconds);
+    add_row(behavior, new_label(TR(COOLDOWN), FALSE), self->cooldown, NULL);
+    self->escalate = new_switch(settings->escalate);
+    add_row(behavior, new_label(TR(ESCALATE), FALSE), self->escalate, TR(ESCALATE_HINT));
+    self->beep = new_switch(settings->beep);
+    add_row(behavior, new_label(TR(BEEP), FALSE), self->beep, NULL);
+    gtk_box_pack_start(GTK_BOX(page), behavior, FALSE, FALSE, 0);
+
+    GtkWidget *languages = new_card();
+    self->filter_ru = new_switch(settings->filter_ru);
+    self->filter_en = new_switch(settings->filter_en);
+    self->filter_abbreviations = new_switch(settings->filter_abbreviations);
+    add_row(languages, new_label(TR(FILTER_RU), FALSE), self->filter_ru, NULL);
+    add_row(languages, new_label(TR(FILTER_EN), FALSE), self->filter_en, NULL);
+    add_row(languages, new_label(TR(ABBREVIATIONS), FALSE), self->filter_abbreviations, TR(ABBREVIATIONS_HINT));
+    gtk_box_pack_start(GTK_BOX(page), languages, FALSE, FALSE, 0);
+
+    self->allow_words = word_editor(page, TR(ALLOW_TITLE), TR(ALLOW_HINT), settings->allow_words, settings->allow_count);
+    self->extra_words = word_editor(page, TR(EXTRA_TITLE), TR(EXTRA_HINT), settings->extra_words, settings->extra_count);
+
+    GtkWidget *progress = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+    GtkWidget *heading = new_label(TR(STATS_TITLE), FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(heading), "section-title");
+    gtk_box_pack_start(GTK_BOX(progress), heading, FALSE, FALSE, 0);
+    GtkWidget *counters = new_card();
+    self->track_stats = new_switch(settings->track_stats);
+    add_row(counters, new_label(TR(TRACK_STATS), FALSE), self->track_stats, TR(TRACK_STATS_HINT));
+    self->stats_summary = new_label("", FALSE);
+    gtk_label_set_max_width_chars(GTK_LABEL(self->stats_summary), 42);
+    self->reset_button = new_button(TR(STATS_RESET), G_CALLBACK(reset_stats_clicked), self, FALSE);
+    add_row(counters, self->stats_summary, self->reset_button, NULL);
+    gtk_box_pack_start(GTK_BOX(progress), counters, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), progress, FALSE, FALSE, 0);
+
+    GtkWidget *other = new_card();
+    self->pause_minutes = new_spin(MUTE_PAUSE_MIN, MUTE_PAUSE_MAX, settings->pause_minutes);
+    g_signal_connect(self->pause_minutes, "value-changed", G_CALLBACK(pause_length_changed), self);
+    add_row(other, new_label(TR(PAUSE_MINUTES), FALSE), self->pause_minutes, TR(PAUSE_MINUTES_HINT));
+    self->ui_language = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(self->ui_language), "auto", TR(LANGUAGE_AUTO));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(self->ui_language), "en", TR(LANGUAGE_EN));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(self->ui_language), "ru", TR(LANGUAGE_RU));
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(self->ui_language), settings->ui_language);
+    add_row(other, new_label(TR(UI_LANGUAGE), FALSE), self->ui_language, TR(UI_LANGUAGE_HINT));
+    gtk_box_pack_start(GTK_BOX(page), other, FALSE, FALSE, 0);
+
+    GtkWidget *content = expander(page, TR(DICTIONARIES_TITLE), FALSE);
+    gtk_box_pack_start(GTK_BOX(content), new_label(TR(DICTIONARIES_TEXT), FALSE), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(content), new_label(TR(DICTIONARIES_NOTE), TRUE), FALSE, FALSE, 0);
+    GtkWidget *button = new_button(TR(OPEN_DICTIONARIES), G_CALLBACK(open_dictionaries_clicked), self, FALSE);
+    gtk_widget_set_halign(button, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(content), button, FALSE, FALSE, 0);
+
+    content = expander(page, TR(WHERE_TITLE), FALSE);
+    gtk_box_pack_start(GTK_BOX(content), new_label(TR(WHERE_TEXT), FALSE), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(content), new_label(TR(WHERE_NOTE), TRUE), FALSE, FALSE, 0);
+    button = new_button(TR(KEYBOARD_SETTINGS), G_CALLBACK(open_keyboard_clicked), self, FALSE);
+    gtk_widget_set_halign(button, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(content), button, FALSE, FALSE, 0);
+
+    content = expander(page, TR(TESTER_TITLE), playground);
+    gtk_box_set_spacing(GTK_BOX(content), 8);
+    self->test_entry = gtk_entry_new();
+    g_object_set(self->test_entry, "im-module", "gtk-im-context-simple", NULL);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(self->test_entry), TR(TESTER_PLACEHOLDER));
+    gtk_entry_set_input_purpose(GTK_ENTRY(self->test_entry), GTK_INPUT_PURPOSE_FREE_FORM);
+    g_signal_connect(self->test_entry, "activate", G_CALLBACK(test_word), self);
+    GtkWidget *test_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(test_row), self->test_entry, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(test_row), new_button(TR(TESTER_BUTTON), G_CALLBACK(test_word), self, FALSE), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(content), test_row, FALSE, FALSE, 0);
+    self->test_result = new_label(TR(TESTER_NOTE), TRUE);
+    gtk_box_pack_start(GTK_BOX(content), self->test_result, FALSE, FALSE, 0);
+
+    GtkWidget *privacy = new_label(TR(PRIVACY), TRUE);
+    gtk_label_set_justify(GTK_LABEL(privacy), GTK_JUSTIFY_LEFT);
+    gtk_box_pack_start(GTK_BOX(page), privacy, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(outer), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
+    GtkWidget *footer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
+    gtk_widget_set_margin_start(footer, 18);
+    gtk_widget_set_margin_end(footer, 18);
+    gtk_widget_set_margin_top(footer, 12);
+    gtk_widget_set_margin_bottom(footer, 12);
+    self->message = new_label("", FALSE);
+    gtk_box_pack_start(GTK_BOX(footer), self->message, FALSE, FALSE, 0);
+    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gchar *minutes = g_strdup_printf("%d", settings->pause_minutes);
+    char *pause_label = mute_tr_format(self->language, MUTE_T_PAUSE_BUTTON, "minutes", minutes, NULL);
+    self->pause_button = new_button(pause_label, G_CALLBACK(pause_clicked), self, FALSE);
+    free(pause_label);
+    g_free(minutes);
+    self->resume_button = new_button(TR(RESUME_BUTTON), G_CALLBACK(resume_clicked), self, FALSE);
+    self->save_button = new_button(TR(SAVE_BUTTON), G_CALLBACK(save_clicked), self, TRUE);
+    gtk_box_pack_start(GTK_BOX(actions), self->pause_button, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(actions), self->resume_button, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(actions), self->save_button, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(footer), actions, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(outer), footer, FALSE, FALSE, 0);
+
+    refresh_status(self);
+    self->status_timer = g_timeout_add_seconds(3, update_status, self);
+    return self;
+}
+
+/* ---- the cooldown window, used where the Shell extension is absent ---- */
+
+enum { MAX_SURFACES = 16 };
+
+typedef struct {
+    GtkWidget *surfaces[MAX_SURFACES], *countdowns[MAX_SURFACES], *progress[MAX_SURFACES];
+    int count;
+    double deadline, duration;
+    guint timer;
+    gboolean closed;
+    GdkSeat *seat;
+} Intervention;
+
+static void countdown_text(Intervention *self, double remaining)
+{
+    long count = (long)ceil(remaining > 0 ? remaining : 0);
+    gchar *text = g_strdup_printf("Try again in %ld %s.", count, count == 1 ? "second" : "seconds");
+    for (int index = 0; index < self->count; index++)
+        gtk_label_set_text(GTK_LABEL(self->countdowns[index]), text);
+    g_free(text);
+}
+
+static void intervention_close(Intervention *self)
+{
+    if (self->closed)
+        return;
+    self->closed = TRUE;
+    if (self->timer)
+        g_source_remove(self->timer);
+    self->timer = 0;
+    if (self->seat)
+        gdk_seat_ungrab(self->seat);
+    self->seat = NULL;
+    for (int index = 0; index < self->count; index++)
+        gtk_widget_destroy(self->surfaces[index]);
+    gtk_main_quit();
+}
+
+static gboolean intervention_tick(gpointer data)
+{
+    Intervention *self = data;
+    double remaining = self->deadline - mute_monotonic();
+    mute_settings settings;
+    mute_settings_load(&settings);
+    gboolean over = remaining <= 0 || !settings.enabled || settings.paused_until > mute_wall_clock();
+    mute_settings_free(&settings);
+    if (over) {
+        self->timer = 0;
+        intervention_close(self);
+        return G_SOURCE_REMOVE;
+    }
+    countdown_text(self, remaining);
+    double fraction = 1 - remaining / self->duration;
+    for (int index = 0; index < self->count; index++)
+        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(self->progress[index]), fraction > 1 ? 1 : fraction < 0 ? 0 : fraction);
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean intervention_key(GtkWidget *widget, GdkEventKey *event, gpointer data)
+{
+    (void)widget;
+    Intervention *self = data;
+    const guint emergency = GDK_CONTROL_MASK | GDK_SHIFT_MASK;
+    if (event->keyval == GDK_KEY_F12 && (event->state & emergency) == emergency) {
+        mute_settings settings;
+        mute_settings_load(&settings);
+        settings.paused_until = mute_wall_clock() + settings.pause_minutes * 60.0;
+        mute_settings_save(&settings);
+        mute_settings_free(&settings);
+        intervention_close(self);
+    }
+    return TRUE;
+}
+
+static gboolean intervention_mapped(GtkWidget *widget, GdkEvent *event, gpointer data)
+{
+    (void)event;
+    Intervention *self = data;
+    GdkDisplay *display = gdk_display_get_default();
+    /* Wayland reserves global input control for the compositor. The GNOME
+       extension implements that path; this fallback makes no global claim. */
+    if (!self->seat && strstr(G_OBJECT_TYPE_NAME(display), "X11")) {
+        GdkSeat *seat = gdk_display_get_default_seat(display);
+        if (gdk_seat_grab(seat, gtk_widget_get_window(widget), GDK_SEAT_CAPABILITY_ALL_POINTING | GDK_SEAT_CAPABILITY_KEYBOARD,
+                          FALSE, NULL, NULL, NULL, NULL) == GDK_GRAB_SUCCESS)
+            self->seat = seat;
+    }
+    return FALSE;
+}
+
+static gboolean refuse_close(GtkWidget *widget, GdkEvent *event, gpointer data)
+{
+    (void)widget;
+    (void)event;
+    (void)data;
+    return TRUE;
+}
+
+static Intervention *intervention_new(double seconds)
+{
+    Intervention *self = g_new0(Intervention, 1);
+    seconds = seconds < 0 ? 0 : seconds > 60 ? 60 : seconds;
+    GdkDisplay *display = gdk_display_get_default();
+    mute_settings settings;
+    mute_settings_load(&settings);
+    if (settings.beep)
+        gdk_display_beep(display);
+    mute_settings_free(&settings);
+    self->deadline = mute_monotonic() + seconds;
+    self->duration = seconds > 0.001 ? seconds : 0.001;
+    int monitors = gdk_display_get_n_monitors(display);
+    self->count = monitors < 1 ? 1 : monitors > MAX_SURFACES ? MAX_SURFACES : monitors;
+    for (int index = 0; index < self->count; index++) {
+        GtkWidget *surface = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+        self->surfaces[index] = surface;
+        gtk_window_set_title(GTK_WINDOW(surface), "Watch your language.");
+        gtk_window_set_decorated(GTK_WINDOW(surface), FALSE);
+        gtk_window_set_resizable(GTK_WINDOW(surface), FALSE);
+        gtk_window_set_keep_above(GTK_WINDOW(surface), TRUE);
+        gtk_window_set_skip_taskbar_hint(GTK_WINDOW(surface), TRUE);
+        gtk_window_set_skip_pager_hint(GTK_WINDOW(surface), TRUE);
+        gtk_style_context_add_class(gtk_widget_get_style_context(surface), "cooldown-screen");
+        g_signal_connect(surface, "delete-event", G_CALLBACK(refuse_close), NULL);
+        g_signal_connect(surface, "key-press-event", G_CALLBACK(intervention_key), self);
+        GdkMonitor *monitor = gdk_display_get_monitor(display, index);
+        if (monitor) {
+            GdkRectangle geometry;
+            gdk_monitor_get_geometry(monitor, &geometry);
+            gtk_window_set_default_size(GTK_WINDOW(surface), geometry.width, geometry.height);
+            gtk_window_move(GTK_WINDOW(surface), geometry.x, geometry.y);
+            gtk_window_fullscreen_on_monitor(GTK_WINDOW(surface), gdk_screen_get_default(), index);
+        }
+        GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_container_add(GTK_CONTAINER(surface), outer);
+        GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 25);
+        gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(content, GTK_ALIGN_CENTER);
+        gtk_widget_set_margin_start(content, 32);
+        gtk_widget_set_margin_end(content, 32);
+        GtkWidget *title = new_label("Watch your language.", FALSE);
+        gtk_style_context_add_class(gtk_widget_get_style_context(title), "intervention-title");
+        gtk_box_pack_start(GTK_BOX(content), title, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(content), new_label("Profanity blocked. Take a breath and rephrase.", FALSE), FALSE, FALSE, 0);
+        self->countdowns[index] = new_label("", FALSE);
+        gtk_box_pack_start(GTK_BOX(content), self->countdowns[index], FALSE, FALSE, 0);
+        self->progress[index] = gtk_progress_bar_new();
+        gtk_box_pack_start(GTK_BOX(content), self->progress[index], FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(content), new_label("Emergency pause: Ctrl+Shift+F12", TRUE), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(outer), content, TRUE, TRUE, 0);
+    }
+    g_signal_connect(self->surfaces[0], "map-event", G_CALLBACK(intervention_mapped), self);
+    countdown_text(self, seconds);
+    self->timer = g_timeout_add(200, intervention_tick, self);
+    return self;
+}
+
+/* ---- the program ---- */
+
+/* Connect to the display and load the style. Nonzero where there is no display. */
+static int prepare_toolkit(void)
+{
+    if (!gtk_init_check(NULL, NULL)) {
+        fputs("Mute: no graphical session is available.\n", stderr);
+        return 1;
+    }
+    g_set_prgname("mute-profanity");
+    g_set_application_name("Тише / Mute");
+    GtkCssProvider *style = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(style, STYLE, -1, NULL);
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(style),
+                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(style);
+    gchar *root = mute_install_root();
+    gchar *icon = root ? g_build_filename(root, "assets", "mute-profanity.svg", NULL) : NULL;
+    if (icon && g_file_test(icon, G_FILE_TEST_IS_REGULAR))
+        gtk_window_set_default_icon_from_file(icon, NULL);
+    g_free(icon);
+    g_free(root);
+    return 0;
+}
+
+static Preferences *show_preferences(gboolean playground)
+{
+    Preferences *preferences = preferences_new(playground);
+    gtk_widget_show_all(preferences->window);
+    return preferences;
+}
+
+static Intervention *show_intervention(double seconds)
+{
+    Intervention *intervention = intervention_new(seconds);
+    for (int index = 0; index < intervention->count; index++)
+        gtk_widget_show_all(intervention->surfaces[index]);
+    return intervention;
+}
+
+#ifndef MUTE_SETTINGS_NO_MAIN
+typedef struct {
+    gboolean playground, intervention;
+    double seconds;
+} launch_options;
+
+/* 0 to go on, otherwise the exit status plus one. */
+static int parse_arguments(int argc, char **argv, launch_options *options)
+{
+    memset(options, 0, sizeof(*options));
+    for (int index = 1; index < argc; index++) {
+        const char *argument = argv[index];
+        if (!strcmp(argument, "--version")) {
+            printf("Mute %s\n", MUTE_VERSION);
+            return 1;
+        } else if (!strcmp(argument, "-h") || !strcmp(argument, "--help")) {
+            puts("usage: mute-settings [--playground] [--intervention SECONDS]\n\n"
+                 "Mute settings window.\n\n"
+                 "  --playground            open with the word check unfolded\n"
+                 "  --intervention SECONDS  show the cooldown screen for that long");
+            return 1;
+        } else if (!strcmp(argument, "--settings")) {
+            continue;
+        } else if (!strcmp(argument, "--playground")) {
+            options->playground = TRUE;
+        } else if (!strcmp(argument, "--intervention") && index + 1 < argc) {
+            char *end = NULL;
+            options->seconds = g_ascii_strtod(argv[++index], &end);
+            if (end == argv[index] || *end || !isfinite(options->seconds)) {
+                fputs("mute-settings: SECONDS must be a finite number\n", stderr);
+                return 3;
+            }
+            options->intervention = TRUE;
+        } else {
+            fprintf(stderr, "mute-settings: unrecognized argument: %s\n", argument);
+            return 3;
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    launch_options options;
+    int stop = parse_arguments(argc, argv, &options);
+    if (stop)
+        return stop - 1;
+    int status = prepare_toolkit();
+    if (status)
+        return status;
+    if (options.intervention)
+        show_intervention(options.seconds);
+    else
+        show_preferences(options.playground);
+    gtk_main();
+    return 0;
+}
+#endif

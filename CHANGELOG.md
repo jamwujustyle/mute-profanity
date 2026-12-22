@@ -13,6 +13,15 @@ rebuilding the app in C so that it uses far less memory.
   about 1 MiB of its own memory where the Python one holds about 17 MiB, and
   it starts about ten times faster. It passes the same 32 checks in a private
   IBus session as the Python engine.
+- The `profanity` command, the settings window, the cooldown window and the
+  installer exist in C too. Together with the engine they are three programs
+  of about 250 KB each; `make stage` gathers them into a folder that installs
+  itself. A command such as `profanity check` answers in about 3 ms where the
+  Python one takes about 70 ms. They are checked by installing, switching on,
+  typing through and removing the app inside private folders. The next step
+  makes the download and the installer use them.
+- The GNOME extension runs the installed program directly for the emergency
+  pause; a copy installed by an earlier version keeps working.
 - Fixed: the total in the progress counters could read above its limit of one
   billion when a counter file was edited by hand.
 

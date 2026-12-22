@@ -17,5 +17,10 @@ bool mute_modal_show(double seconds);
 bool mute_modal_hide(void);
 /* Whether the Shell has loaded the extension. Read-only. */
 bool mute_modal_available(void);
+/* List the staged extension as enabled and ask the Shell to load it. A newly
+   staged extension loads at the next sign-in; true once it is loaded. */
+bool mute_modal_request_enable(void);
+/* Release the modal and take the extension off the Shell's enabled list. */
+void mute_modal_disable(void);
 
 #endif

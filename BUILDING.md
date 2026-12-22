@@ -70,14 +70,18 @@ No administrator rights are required for the per-user application installation.
 
 ## The C core
 
-The app is being rebuilt in C so that it stays small in memory. Two parts
-exist so far, and the installed app still runs on Python until the settings
-window, the command and the installer are rebuilt too:
+The app is being rebuilt in C so that it stays small in memory. The Linux
+programs exist in C; the download and `install.sh` still deliver the Python
+app until the packaging is switched over:
 
-- `src/core`: the detection rules, the typing logic, settings, counters and
-  word lists as a library with no dependencies beyond a C11 compiler and libc.
-- `src/linux`: the IBus input-method engine on top of it. It needs the IBus
-  and GLib development files (`libibus-1.0-dev`, `libglib2.0-dev`).
+- `src/core`: the detection rules, the typing logic, settings, counters, word
+  lists and interface texts as a library with no dependencies beyond a C11
+  compiler and libc.
+- `src/linux`: three programs on top of it. `mute-engine` is the IBus input
+  method, `profanity` is the command (including `install` and `uninstall`),
+  and `mute-settings` is the settings window and the fallback cooldown window.
+  They need the IBus, GLib and GTK 3 development files (`libibus-1.0-dev`,
+  `libglib2.0-dev`, `libgtk-3-dev`).
 
 ```bash
 make                  # build/libmutecore.a and the check programs
@@ -86,10 +90,26 @@ make check-sanitize   # the same, plus damaged input for every reader,
                       # under AddressSanitizer and UBSan
 make compare          # every answer against the Python implementation
 
-make linux            # build/mute-engine and build/engine-probe
+make linux            # the three programs and the probes the checks use
+make stage            # build/stage: the app as a folder that installs itself
 make check-engine     # the engine inside a private IBus session
-make check-engine-sanitize
+make check-settings   # the windows inside a private virtual display
+make check-linux      # install, switch on, type, remove: in private folders
 ```
+
+Each of the last three has a `-sanitize` twin that repeats it under
+AddressSanitizer and UBSan.
+
+`build/stage` holds `bin/` (the three programs, stripped), `assets/` (the
+icon and the GNOME extension), the README and the licence. Running
+`bin/profanity install` from such a folder copies it to
+`~/.local/share/mute-profanity` and writes the IBus component, the systemd
+drop-in, the menu entry, the extension and the `profanity` command, exactly
+as the Python installer does. It switches nothing on.
+
+The interface texts live in `mute_profanity/i18n.py`. After changing one, run
+`python3 tools/gen-texts.py` to rewrite `src/core/texts_data.h`; the workflow
+fails if the two disagree.
 
 The C core must behave exactly like the Python modules it was ported from.
 `make compare` (`tools/differential.py`) asks both the same questions and
@@ -135,6 +155,46 @@ To measure an engine at rest in the same private session:
 tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py build/mute-engine
 tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py /usr/bin/python3 run.py engine --ibus
 ```
+
+### The window checks
+
+`tools/test-ui.sh` shows the settings window and the cooldown window inside a
+temporary virtual X display (`xvfb-run`) with temporary folders and no session
+bus:
+
+```bash
+tools/test-ui.sh                                           # the Python window
+MUTE_SETTINGS_PROBE=build/settings-probe tools/test-ui.sh  # the C window
+```
+
+`build/settings-probe` is the settings program's own source built with a
+command pipe on standard input (`tests/c/settings_probe.c`). The checks press
+its buttons and read its labels. The probe answers what the window would ask
+of the desktop, so the input sources are never read, and "Start the filter"
+runs an inert command there.
+
+### The installation checks
+
+`tools/test-linux.sh` runs the staged programs the way a user would, with
+everything they touch placed under one temporary folder:
+
+- every check gets a home folder of its own, once with an ordinary name and
+  once with spaces, quotes, `%`, `$` and a backtick in it;
+- GNOME's input sources are a settings file in that folder
+  (`GSETTINGS_BACKEND=keyfile`);
+- `systemctl` is a stand-in that starts a private `ibus-daemon` with the
+  component path taken from the installed drop-in, which is what the real
+  service does after `profanity on` restarts it;
+- words are then typed through a real IBus input context into the engine that
+  the private daemon started from the installed folder.
+
+The script unsets the display, the session bus and the IBus address before it
+starts, and the checks refuse to run outside its folder. Do not run
+`build/stage/bin/profanity install`, `on`, `off` or `uninstall` by hand unless
+you mean to change your own desktop.
+
+`MUTE_MODAL_PROBE=build/modal-probe tools/test-gnome.sh` adds the C client of
+the whole-desktop cooldown to the private GNOME Shell check.
 
 ## Verification
 
