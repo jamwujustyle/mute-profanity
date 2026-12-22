@@ -17,6 +17,8 @@
 #include <string.h>
 #include <windows.h>
 #include <commctrl.h>
+#define PSAPI_VERSION 2   /* the memory figures come from kernel32 itself */
+#include <psapi.h>
 
 #include "../../src/core/config.h"
 #include "../../src/core/files.h"
@@ -341,6 +343,28 @@ static void expect_cooldown(void)
     pump(200);
 }
 
+/* The processor time a program has used so far, in milliseconds. */
+static double processor_time(HANDLE process)
+{
+    FILETIME created, ended, kernel, user;
+    if (!GetProcessTimes(process, &created, &ended, &kernel, &user))
+        return 0;
+    ULARGE_INTEGER inside = {.LowPart = kernel.dwLowDateTime, .HighPart = kernel.dwHighDateTime},
+                   own = {.LowPart = user.dwLowDateTime, .HighPart = user.dwHighDateTime};
+    return (double)(inside.QuadPart + own.QuadPart) / 10000.0;
+}
+
+/* Print what a running program holds, and return its own memory in KB (0 when it cannot be read). */
+static unsigned long report_memory(const char *what, HANDLE process)
+{
+    PROCESS_MEMORY_COUNTERS_EX counters = {.cb = sizeof(counters)};
+    if (!process || !GetProcessMemoryInfo(process, (PROCESS_MEMORY_COUNTERS *)&counters, sizeof(counters)))
+        return 0;
+    printf("  %s: %lu KB of its own memory, %lu KB in use with the system libraries it shares\n", what,
+           (unsigned long)(counters.PrivateUsage / 1024), (unsigned long)(counters.WorkingSetSize / 1024));
+    return (unsigned long)(counters.PrivateUsage / 1024);
+}
+
 /* ---- the guard ---- */
 
 static void test_guard(void)
@@ -351,6 +375,17 @@ static void test_guard(void)
     type(L"hello assume 455 class ");
     CHECK(shows(edit, L"hello assume 455 class "));
     CHECK(!cooldown_showing() && reactions_counted() == 0);
+
+    section("guard: it stays small and idle while nothing is typed");
+    unsigned long own = report_memory("the guard", guard_process);
+    double idle_from = processor_time(guard_process);
+    Sleep(3000);   /* no pumping: nothing reaches the desktop meanwhile */
+    double used = processor_time(guard_process) - idle_from;
+    printf("  the guard used %.1f ms of processor time in 3 idle seconds\n", used);
+    if (!own)
+        puts("  this system does not report a program's own memory (Wine does not)");
+    CHECK(own < 24 * 1024);
+    CHECK(used < 200);
 
     section("guard: a swear word loses its last key and its typed letters");
     clear_field(edit);
@@ -605,6 +640,7 @@ static void test_settings(void)
 {
     section("settings: the window opens with every control");
     HANDLE process = open_settings();
+    report_memory("the settings window", process);
     CHECK(message_is(MUTE_ID_SAVE, L"Save") && message_is(MUTE_ID_COOLDOWN, L"3"));
     CHECK(message_is(MUTE_ID_STATUS, L"The background process is not running. Click Start in background."));
     CHECK(message_is(MUTE_ID_PAUSE, L"Pause 5 min"));
