@@ -11,7 +11,7 @@ import gi
 gi.require_version("IBus", "1.0")
 from gi.repository import Gio, GLib, GObject, IBus
 
-from . import config
+from . import config, stats
 from .core import Composition, Cooldown, Matcher
 from .compose import Composer, is_compose_start
 from .wordlists import WordLists
@@ -24,6 +24,10 @@ SHORTCUT_MASK = int(IBus.ModifierType.CONTROL_MASK | IBus.ModifierType.MOD1_MASK
                     IBus.ModifierType.MOD4_MASK | IBus.ModifierType.SUPER_MASK |
                     IBus.ModifierType.HYPER_MASK | IBus.ModifierType.META_MASK)
 RELEASE_MASK = int(IBus.ModifierType.RELEASE_MASK)
+SURROUNDING_TEXT = int(IBus.Capabilite.SURROUNDING_TEXT)
+# The cached report of the text around the cursor may predate the last key.
+# Look again after these delays, then give up and leave the field alone.
+ERASE_RECHECK_MS = (60, 180, 400)
 MODIFIER_KEYS = {IBus.KEY_Shift_L, IBus.KEY_Shift_R, IBus.KEY_Control_L, IBus.KEY_Control_R,
                  IBus.KEY_Alt_L, IBus.KEY_Alt_R, IBus.KEY_Super_L, IBus.KEY_Super_R,
                  IBus.KEY_Meta_L, IBus.KEY_Meta_R, IBus.KEY_Caps_Lock,
@@ -48,8 +52,17 @@ class Runtime:
                 Gio.FileMonitorFlags.NONE, None)
             monitor.connect("changed", self._changed)
             self.monitors.append(monitor)
+        if self.settings.track_stats:
+            try:
+                stats.start()
+            except OSError:
+                pass
 
-    def _changed(self, *_args):
+    def _changed(self, _monitor=None, file=None, *_args):
+        # The counters live beside the settings but change no rule.
+        name = file.get_basename() if file is not None else ""
+        if name == stats.FILE_NAME or (name or "").startswith(stats.TEMPORARY_PREFIX):
+            return
         if not self.reload_pending:
             self.reload_pending = True
             GLib.idle_add(self.reload)
@@ -73,18 +86,25 @@ class Runtime:
     def pause(self):
         self.cooldown.cancel()
         try_hide()
-        self.settings = replace(self.settings, paused_until=time.time() + 300)
+        minutes = self.settings.pause_minutes
+        self.settings = replace(self.settings, paused_until=time.time() + minutes * 60)
         try:
             config.save(self.settings)
         except OSError:
             # The emergency shortcut must work even with a full/read-only disk.
             pass
+        message = f"Filter paused for {minutes} {'minute' if minutes == 1 else 'minutes'}."
         for engine in tuple(self.engines):
-            engine.composition.clear()
-            engine.reset_compose()
-            engine.update_auxiliary_text(IBus.Text.new_from_string("Пауза на 5 минут"), True)
+            engine.forget()
+            engine.update_auxiliary_text(IBus.Text.new_from_string(message), True)
 
     def intervene(self, seconds):
+        if self.settings.track_stats:
+            try:
+                stats.record()
+            except OSError:
+                # Counting is optional; a full disk must not weaken the reaction.
+                pass
         if self.popup and try_show(seconds):
             return
         if not self.popup or self.popup_pid is not None:
@@ -116,18 +136,74 @@ class MuteEngine(IBus.Engine):
         self.capabilities = 0
         self.composer = None
         self.tick_id = 0
+        self.erase_pending = None
+        self.erase_timer = 0
         runtime.engines.add(self)
 
     def reset_compose(self):
         if self.composer is not None:
             self.composer.reset()
 
-    def after_edit(self):
-        unsafe = self.composition.unsafe()
-        if (self.runtime.settings.instant_trigger and unsafe
-                and not self.runtime.matcher.allows_completion(self.composition.text)):
-            return self.finish()
+    def forget(self):
+        """Drop everything known about the field: the word, Compose state, a pending erase."""
+        self.composition.clear()
+        self._cancel_erase()
+        self.reset_compose()
+
+    def _cancel_erase(self):
+        self.erase_pending = None
+        if self.erase_timer:
+            GLib.source_remove(self.erase_timer)
+            self.erase_timer = 0
+
+    def after_edit(self, swallowed=0, erase=True):
+        """React at once, but only to a word no further letter could make innocent."""
+        if self.runtime.settings.instant_trigger and self.runtime.matcher.typing(self.composition.text):
+            return self.finish(swallowed, erase)
         return False
+
+    def _watch_surrounding(self):
+        # Ask the application to report the text around the cursor. It is used
+        # for one comparison when a word is blocked, and never kept or logged.
+        if (self.runtime.settings.erase_blocked and not self.private
+                and self.capabilities & SURROUNDING_TEXT):
+            self.get_surrounding_text()
+
+    def _erase(self, text, swallowed):
+        """Remove the blocked word where the application confirms it is there.
+
+        ``text`` is the tracked run; its last ``swallowed`` characters belong
+        to the key being withheld and never reached the application.
+        """
+        self._cancel_erase()
+        if not self.runtime.settings.erase_blocked or not self.capabilities & SURROUNDING_TEXT:
+            return
+        count = self.runtime.matcher.offending_length(text) - swallowed
+        if count <= 0:
+            return
+        end = len(text) - swallowed
+        self.erase_pending = (text[end - count:end], 0)
+        self._erase_if_confirmed()
+
+    def _erase_if_confirmed(self):
+        """Delete the expected word if the field ends with it; otherwise look again."""
+        self.erase_timer = 0
+        if self.erase_pending is None:
+            return GLib.SOURCE_REMOVE
+        expected, attempt = self.erase_pending
+        # Reading also asks the application for a fresh report.
+        surrounding, cursor, anchor = self.get_surrounding_text()
+        content = surrounding.get_text() if surrounding is not None else ""
+        if (cursor == anchor and len(expected) <= cursor <= len(content)
+                and content[cursor - len(expected):cursor] == expected):
+            self.erase_pending = None
+            self.delete_surrounding_text(-len(expected), len(expected))
+        elif attempt < len(ERASE_RECHECK_MS):
+            self.erase_pending = (expected, attempt + 1)
+            self.erase_timer = GLib.timeout_add(ERASE_RECHECK_MS[attempt], self._erase_if_confirmed)
+        else:
+            self.erase_pending = None
+        return GLib.SOURCE_REMOVE
 
     def _feedback(self):
         remaining = self.runtime.cooldown.remaining()
@@ -139,9 +215,12 @@ class MuteEngine(IBus.Engine):
             return GLib.SOURCE_REMOVE
         return GLib.SOURCE_CONTINUE
 
-    def finish(self):
+    def finish(self, swallowed=0, erase=True):
+        text = self.composition.text
         result = self.composition.finish()
         if result.blocked:
+            if erase:
+                self._erase(text, swallowed)
             self.runtime.intervene(result.seconds)
             self._feedback()
             if not self.tick_id:
@@ -151,6 +230,17 @@ class MuteEngine(IBus.Engine):
         return result.blocked
 
     def do_process_key_event(self, keyval, keycode, state):
+        try:
+            return self._process_key(keyval, state)
+        except Exception:
+            # A defect must never swallow keys or leave a stale word behind.
+            # Report it without the typed text, forget the word, pass the key.
+            sys.excepthook(*sys.exc_info())
+            self.composition.clear()
+            self.erase_pending = None
+            return False
+
+    def _process_key(self, keyval, state):
         if state & RELEASE_MASK:
             return False
         emergency = int(IBus.ModifierType.CONTROL_MASK | IBus.ModifierType.SHIFT_MASK)
@@ -209,7 +299,9 @@ class MuteEngine(IBus.Engine):
             return False
         if keyval == IBus.KEY_BackSpace and self.composition.text:
             self.composition.backspace()
-            self.after_edit()
+            # This Backspace still reaches the application, so its text is
+            # about to change: leave it alone instead of erasing a stale tail.
+            self.after_edit(erase=False)
             return False
         if keyval in (IBus.KEY_Delete, IBus.KEY_Left, IBus.KEY_Right, IBus.KEY_Home, IBus.KEY_End):
             self.composition.clear()
@@ -227,7 +319,7 @@ class MuteEngine(IBus.Engine):
                 if self.finish():
                     return True
                 self.composition.insert(char)
-            if self.after_edit():
+            if self.after_edit(swallowed=len(char)):
                 return True
             if composed:
                 self.commit_text(IBus.Text.new_from_string(char))
@@ -239,40 +331,42 @@ class MuteEngine(IBus.Engine):
     def do_set_content_type(self, purpose, hints):
         self.private = (purpose not in (IBus.InputPurpose.FREE_FORM, IBus.InputPurpose.ALPHA)
                         or bool(hints & IBus.InputHints.PRIVATE))
-        self.composition.clear()
-        self.reset_compose()
+        self.forget()
+        self._watch_surrounding()
 
     def do_set_capabilities(self, caps):
         self.capabilities = caps
+        self._watch_surrounding()
 
     def do_focus_in(self):
-        self.composition.clear()
-        self.reset_compose()
+        self.forget()
         purpose, hints = self.get_content_type()
         self.private = (purpose not in (IBus.InputPurpose.FREE_FORM, IBus.InputPurpose.ALPHA)
                         or bool(hints & IBus.InputHints.PRIVATE))
+        self._watch_surrounding()
         if self.runtime.cooldown.remaining() > 0 and not self.private:
             self._feedback()
 
     def do_focus_out(self):
         # Never commit, delete or penalize text while focus is moving. The
         # native application owns its contents, selection and autocomplete.
-        self.composition.clear()
+        self.forget()
         self.private = False
-        self.reset_compose()
 
     def do_reset(self):
+        # A reset follows this engine's own deletion request in some clients;
+        # it must not cancel the wait for that same request's confirmation.
         self.composition.clear()
         self.reset_compose()
 
     def do_disable(self):
-        self.composition.clear()
-        self.reset_compose()
+        self.forget()
 
     def do_destroy(self):
         if self.tick_id:
             GLib.source_remove(self.tick_id)
             self.tick_id = 0
+        self._cancel_erase()
         self.runtime.engines.discard(self)
         self.composition.clear()
         if self.composer is not None:

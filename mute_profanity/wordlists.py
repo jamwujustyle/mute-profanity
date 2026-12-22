@@ -231,6 +231,21 @@ class WordLists:
                 return node.match
         return None
 
+    def typing(self, text: str) -> WordListMatch | None:
+        """Judge a word that is still being typed.
+
+        A stem accepts any continuation, so it is reported at once. An exact
+        word may still grow into a longer, unlisted word: it waits for its
+        boundary, and punctuation after it is such a boundary.
+        """
+        match = self.detect(text)
+        if match is None:
+            return None
+        normalized = normalize(text)
+        if match.stem or not normalized or not _word_character(normalized[-1]):
+            return match
+        return None
+
     def detect(self, text: str) -> WordListMatch | None:
         """Find a custom word, respecting Unicode word boundaries.
 

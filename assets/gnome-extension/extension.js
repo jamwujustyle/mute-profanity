@@ -52,7 +52,7 @@ class CooldownDialog extends ModalDialog.ModalDialog {
         });
         this.contentLayout.add_child(this._countdown);
         const hint = new St.Label({
-            text: 'Ctrl+Shift+F12: dismiss and pause the filter for 5 minutes',
+            text: 'Ctrl+Shift+F12: dismiss and pause the filter',
             style_class: 'message-dialog-description',
         });
         hint.clutter_text.line_wrap = true;

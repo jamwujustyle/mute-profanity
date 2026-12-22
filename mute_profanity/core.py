@@ -30,13 +30,26 @@ class Matcher:
         self.allowed = {allow_key(word) for word in settings.allow_words}
         self._allowed_ordered = sorted(self.allowed)
         self.builtin = Detector(filter_en=settings.filter_en, filter_ru=settings.filter_ru,
+                                filter_abbreviations=settings.filter_abbreviations,
                                 allow_words=settings.allow_words, extra_words=settings.extra_words)
         self.wordlists = wordlists
 
     def detect(self, text: str):
+        """Judge finished text: a word followed by a boundary, or a preview."""
         if allow_key(text) in self.allowed:
             return None
         return self.builtin.detect(text) or (self.wordlists.detect(text) if self.wordlists else None)
+
+    def typing(self, text: str):
+        """Judge a word that is still being typed, for the immediate reaction.
+
+        Only a settled match is reported. A word that more letters could still
+        turn into an ordinary or explicitly allowed one waits for its boundary,
+        where :meth:`detect` gives the final answer.
+        """
+        if allow_key(text) in self.allowed or self.allows_completion(text):
+            return None
+        return self.builtin.typing(text) or (self.wordlists.typing(text) if self.wordlists else None)
 
     def allows_completion(self, text: str) -> bool:
         """An explicit whole-word exception may be completed before judging it.
@@ -48,6 +61,32 @@ class Matcher:
         position = bisect_left(self._allowed_ordered, key)
         return (bool(key) and position < len(self._allowed_ordered)
                 and self._allowed_ordered[position].startswith(key))
+
+    def offending_length(self, text: str) -> int:
+        """Length of the shortest tail of ``text`` that is still a match.
+
+        Erasing only this tail keeps the innocent words typed before it in the
+        same unbroken run, such as a path or a comma-joined phrase.
+        """
+        starts = [index for index in range(len(text) - 1, 0, -1)
+                  if text[index].isalnum() and not text[index - 1].isalnum()]
+        for start in starts[:MAX_COMPOSITION]:
+            if self.detect(text[start:]):
+                return len(text) - start
+        return len(text)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What the rules do with a piece of text, for the testers in Settings and the terminal."""
+
+    match: object = None
+    immediate: bool = False
+
+
+def judge(matcher: Matcher, settings: Settings, text: str) -> Verdict:
+    match = matcher.detect(text)
+    return Verdict(match, bool(match and settings.instant_trigger and matcher.typing(text)))
 
 
 class Cooldown:

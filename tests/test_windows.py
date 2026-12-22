@@ -1,5 +1,7 @@
 import ctypes
 from dataclasses import replace
+from datetime import date
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -7,11 +9,22 @@ import unittest
 from unittest.mock import Mock, patch
 
 from mute_profanity.config import Settings
-from mute_profanity.core import MAX_COMPOSITION
+from mute_profanity.core import MAX_COMPOSITION, Matcher
+from mute_profanity.wordlists import WordLists
 from mute_profanity.windows import (
     Controller, KeyEvent, _INPUT, _KEYBOARD, _MOUSE, _Native,
     _INJECTION_TAG, _READY_EVENT, is_ready, is_running, refresh, stop,
 )
+
+
+def stem_rules(stem="novel*"):
+    """Rules with one custom stem, as a dictionary file change would produce."""
+    settings = Settings(escalate=False)
+    with tempfile.TemporaryDirectory() as directory:
+        Path(directory, "custom.txt").write_text(stem + "\n", encoding="utf-8")
+        lists = WordLists(directory)
+        lists.reload()
+    return settings, Matcher(settings, lists)
 
 
 class WindowsPolicyTests(unittest.TestCase):
@@ -68,16 +81,84 @@ class WindowsPolicyTests(unittest.TestCase):
         self.assertEqual(5, self.key("k").erase)
 
     def test_backspace_immediately_rechecks_changed_rules_and_erases_original_prefix(self):
-        from mute_profanity.core import Matcher
-
         self.type("novelx")
-        settings = Settings(extra_words=["novel"], escalate=False)
-        self.controller.update_rules(settings, Matcher(settings))
+        self.controller.update_rules(*stem_rules())
         decision = self.key(key="backspace")
         self.assertTrue(decision.suppress)
         self.assertEqual(decision.erase, 6)
         self.assertGreater(decision.seconds, 0)
         self.assertEqual(self.controller.text, "")
+
+    def test_backspace_into_an_exact_word_waits_for_its_boundary(self):
+        self.type("novelx")
+        settings = Settings(extra_words=["novel"], escalate=False)
+        self.controller.update_rules(settings, Matcher(settings))
+        self.assertFalse(self.key(key="backspace").suppress)
+        self.assertEqual(self.controller.text, "novel")
+        decision = self.key(key="boundary")
+        self.assertTrue(decision.suppress)
+        self.assertEqual(decision.erase, 5)
+
+    def test_immediate_mode_lets_ordinary_words_and_numbers_through(self):
+        for word in ("assume", "assistant", "cocktail", "arsenal", "cumulative", "dickens", "hernia",
+                     "ebitda", "xerox", "shiitake", "себя", "себе", "соскучился", "хулиган", "бляшка",
+                     "херсон", "педикюр", "высшую", "4551234", "3614", "381", "a55", "eb1", "5ht"):
+            with self.subTest(word=word):
+                self.assertTrue(all(not decision.suppress for decision in self.type(word)))
+                self.assertEqual(self.controller.text, word)
+                self.assertFalse(self.key(key="boundary").suppress)
+        self.assertEqual(self.controller.cooldown.strikes, 0)
+
+    def test_ambiguous_word_is_rejected_at_its_boundary_and_only_it_is_erased(self):
+        self.assertTrue(all(not decision.suppress for decision in self.type("hello,ass")))
+        decision = self.key(key="boundary")
+        self.assertTrue(decision.suppress)
+        self.assertEqual(decision.erase, 3)
+        self.assertGreater(decision.seconds, 0)
+        self.controller.cooldown.cancel()
+        # Punctuation closes the word too; that key itself is never forwarded.
+        self.assertTrue(all(not decision.suppress for decision in self.type("ass")))
+        decision = self.key(".")
+        self.assertTrue(decision.suppress)
+        self.assertEqual(decision.erase, 3)
+
+    def test_settled_match_erases_the_word_not_the_text_joined_before_it(self):
+        self.assertTrue(all(not decision.suppress for decision in self.type("path/to/fuc")))
+        decision = self.key("k")
+        self.assertTrue(decision.suppress)
+        self.assertEqual(decision.erase, 3)
+
+    def test_mouse_press_ends_the_word_before_it_can_reach_a_send_button(self):
+        self.type("ass")
+        decision = self.controller.pointer(self.focus, now=10, wall_time=100)
+        self.assertTrue(decision.suppress)
+        self.assertEqual(decision.erase, 3)
+        self.assertGreater(decision.seconds, 0)
+        self.assertEqual(self.controller.text, "")
+        # During the cooldown every press is withheld; afterwards a safe word passes.
+        self.assertTrue(self.controller.pointer(self.focus, now=11, wall_time=100).suppress)
+        self.controller.cooldown.cancel()
+        self.type("assume")
+        decision = self.controller.pointer(self.focus, now=30, wall_time=100)
+        self.assertEqual((decision.suppress, decision.erase, decision.seconds), (False, 0, 0))
+        self.assertEqual(self.controller.text, "")
+        # A press in another window or an unknown control never deletes.
+        self.type("ass")
+        self.assertEqual(self.controller.pointer((7, 8, 9), now=40, wall_time=100).erase, 0)
+        self.controller.cooldown.cancel()
+        self.type("ass")
+        self.assertEqual(self.controller.pointer(self.focus, can_erase=False, now=50, wall_time=100).erase, 0)
+
+    def test_mouse_press_is_ignored_while_paused_or_disabled(self):
+        for settings in (Settings(enabled=False), Settings(paused_until=101)):
+            self.controller = Controller(settings)
+            self.type("ass")
+            self.assertFalse(self.controller.pointer(self.focus, now=10, wall_time=100).suppress)
+
+    def test_emergency_pause_uses_the_configured_length(self):
+        self.controller = Controller(Settings(pause_minutes=12))
+        self.assertTrue(self.key(key="unknown", emergency=True).pause)
+        self.assertEqual(self.controller.local_pause_until, 100 + 12 * 60)
 
     def test_focus_mouse_navigation_and_shortcut_invalidate_deletion(self):
         for reset in ("focus", "mouse", "navigation", "shortcut", "dead", "unknown"):
@@ -94,6 +175,20 @@ class WindowsPolicyTests(unittest.TestCase):
                     self.key("k")
                 self.assertEqual("k", self.controller.text)
                 self.assertEqual(0, self.controller.cooldown.until)
+
+    def test_erase_setting_off_blocks_without_deleting(self):
+        self.controller = Controller(Settings(escalate=False, erase_blocked=False))
+        self.type("fuc")
+        decision = self.key("k")
+        self.assertEqual((decision.suppress, decision.erase, decision.seconds), (True, 0, 8))
+        self.controller = Controller(Settings(escalate=False, erase_blocked=False, instant_trigger=False))
+        self.type("ass")
+        decision = self.key(key="boundary")
+        self.assertEqual((decision.suppress, decision.erase), (True, 0))
+        self.controller = Controller(Settings(escalate=False, erase_blocked=False))
+        self.type("ass")
+        decision = self.controller.pointer(self.focus, now=10, wall_time=100)
+        self.assertEqual((decision.suppress, decision.erase), (True, 0))
 
     def test_unknown_focus_and_uncertain_translation_never_delete(self):
         self.type("fuc")
@@ -267,14 +362,40 @@ class NativeCallbackTests(unittest.TestCase):
         _Native._erase(self.native, 3, (1, 2, 3))
         self.native.user.SendInput.assert_not_called()
 
-    def test_matching_backspace_is_suppressed_and_original_text_alone_is_erased(self):
-        from mute_profanity.core import Matcher
+    def test_mouse_press_after_an_unsafe_word_is_withheld_and_the_word_erased(self):
+        for vk in map(ord, "ASS"):
+            self.assertEqual(self.key(vk), 0)
+            self.assertEqual(self.key(vk, down=False), 0)
+        self.assertEqual(self.mouse(0x0201), 1)
+        self.native._erase.assert_called_once_with(3, (1, 2, 3))
+        self.native.worker.send.assert_any_call("penalty")
+        self.assertEqual(self.mouse(0x0202), 1)
+        self.assertEqual(self.native.controller.text, "")
 
+    def test_mouse_press_after_a_safe_word_passes_without_reading_focus_twice(self):
+        self.assertEqual(self.mouse(0x0201), 0)
+        self.native._focus.assert_not_called()
+        for vk in map(ord, "ASSUME"):
+            self.assertEqual(self.key(vk), 0)
+        self.native._focus.reset_mock()
+        self.assertEqual(self.mouse(0x0201), 0)
+        self.native._focus.assert_called_once_with()
+        self.native._erase.assert_not_called()
+        self.assertEqual(self.mouse(0x0202), 0)
+        self.assertEqual(self.native.controller.text, "")
+
+    def test_mouse_press_in_a_password_control_never_erases(self):
+        for vk in map(ord, "ASS"):
+            self.assertEqual(self.key(vk), 0)
+        self.native._focus.return_value = ((1, 2, 3), True)
+        self.assertEqual(self.mouse(0x0201), 1)
+        self.native._erase.assert_not_called()
+
+    def test_matching_backspace_is_suppressed_and_original_text_alone_is_erased(self):
         for vk in map(ord, "NOVELX"):
             self.assertEqual(self.key(vk), 0)
             self.assertEqual(self.key(vk, down=False), 0)
-        settings = Settings(extra_words=["novel"], escalate=False)
-        self.native.controller.update_rules(settings, Matcher(settings))
+        self.native.controller.update_rules(*stem_rules())
         self.assertEqual(self.key(0x08), 1)
         self.native._erase.assert_called_once_with(6, (1, 2, 3))
         self.assertEqual(self.key(0x08, down=False), 1)
@@ -385,11 +506,14 @@ class WindowsReadinessTests(unittest.TestCase):
 
 
 class WindowsWorkerTests(unittest.TestCase):
-    def run_messages(self, controller, messages, *, save_error=None):
-        from mute_profanity import windows
+    def run_messages(self, controller, messages, *, save_error=None, popen=None):
+        """Run the worker loop on this thread, with every file kept in a temporary folder."""
+        from mute_profanity import stats, windows
 
         with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(os.environ, {"XDG_CONFIG_HOME": directory, "LOCALAPPDATA": directory}), \
              patch.object(windows.threading, "Thread"), \
+             patch.object(windows.subprocess, "Popen", popen or Mock()), \
              patch.object(windows.config, "wordlist_dir", return_value=Path(directory)), \
              patch.object(windows.config, "load", return_value=Settings()), \
              patch.object(windows.config, "save", side_effect=save_error):
@@ -397,6 +521,22 @@ class WindowsWorkerTests(unittest.TestCase):
             for message in [*messages, "stop"]:
                 worker.messages.put(message)
             worker._run()
+            return stats.summary() if stats.stats_path().exists() else None
+
+    def test_counting_starts_with_the_guard_and_each_penalty_is_counted(self):
+        controller = Controller(Settings(escalate=False))
+        started = self.run_messages(controller, [])
+        self.assertEqual((started.total, started.since), (0, date.today().isoformat()))
+        controller.cooldown.hit(controller.settings)
+        popen = Mock()
+        counted = self.run_messages(controller, ["penalty", "penalty"], popen=popen)
+        self.assertEqual((counted.total, counted.today), (2, 2))
+        self.assertEqual(popen.call_count, 2)
+
+    def test_counting_turned_off_writes_nothing(self):
+        controller = Controller(Settings(escalate=False, track_stats=False))
+        controller.cooldown.hit(controller.settings)
+        self.assertIsNone(self.run_messages(controller, ["penalty"]))
 
     def test_failed_pause_save_and_background_reload_preserve_emergency_pause(self):
         controller = Controller()

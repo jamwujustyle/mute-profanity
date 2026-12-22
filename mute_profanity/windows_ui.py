@@ -15,7 +15,9 @@ import subprocess
 import sys
 import time
 
-from . import config
+from . import config, stats
+from .i18n import Texts
+from .words import WordError, cleaned
 
 
 def save_settings(settings):
@@ -29,13 +31,9 @@ def save_settings(settings):
         pass
 
 
-def word_lines(text: str) -> list[str]:
-    words = list(dict.fromkeys(line.strip().casefold() for line in text.splitlines() if line.strip()))
-    if len(words) > 1000:
-        raise ValueError("Each list may contain at most 1,000 words.")
-    if any(len(word) > 128 or any(character.isspace() for character in word) for word in words):
-        raise ValueError("Use one word per line, without spaces; maximum 128 characters per word.")
-    return words
+def word_lines(text: str, *, blocked: bool = False) -> list[str]:
+    """The words of one editor, or WordError (a ValueError) naming what is wrong."""
+    return cleaned(text.splitlines(), blocked=blocked)
 
 
 def monitor_rectangles() -> list[tuple[int, int, int, int]]:
@@ -87,12 +85,16 @@ def place_overlay(window, rectangle):
 
 
 class Preferences:
+    FLAGS = ("enabled", "instant_trigger", "erase_blocked", "escalate", "beep",
+             "filter_ru", "filter_en", "filter_abbreviations", "track_stats")
+
     def __init__(self, root):
         import tkinter as tk
         from tkinter import ttk
 
         self.tk, self.ttk, self.root = tk, ttk, root
         self.settings = config.load()
+        self.text = text = Texts(self.settings.ui_language)
         self.closed = False
         self.process = None
         self.process_started = 0.0
@@ -126,74 +128,104 @@ class Preferences:
         root.bind("<MouseWheel>", lambda event: canvas.yview_scroll(int(-event.delta / 120), "units"))
         row = 0
 
-        def label(text, *, title=False):
+        def place(widget, *, gap=10, sticky="ew"):
             nonlocal row
-            widget = ttk.Label(page, text=text, wraplength=540,
-                               style="Title.TLabel" if title else "TLabel")
-            widget.grid(row=row, column=0, sticky="ew", pady=(0, 10))
+            widget.grid(row=row, column=0, sticky=sticky, pady=(0, gap))
             row += 1
             return widget
 
-        label("Watch your language.", title=True)
-        label("An offline Russian / English profanity filter. No AI, accounts or subscriptions.")
+        def label(text_value, *, style_name="TLabel", gap=10, parent=None):
+            widget = ttk.Label(parent or page, text=text_value, wraplength=500 if parent else 540, style=style_name)
+            return place(widget, gap=gap) if parent is None else widget
+
+        def group(title):
+            frame = ttk.LabelFrame(page, text=title, padding=12)
+            frame.columnconfigure(0, weight=1)
+            return place(frame, gap=16)
+
+        self.flags = {field: tk.BooleanVar(value=getattr(self.settings, field)) for field in self.FLAGS}
+
+        def checks(frame, *fields):
+            for field, title, hint in fields:
+                ttk.Checkbutton(frame, text=title, variable=self.flags[field]).pack(anchor="w", pady=3)
+                if hint:
+                    label(hint, parent=frame).pack(anchor="w", padx=(22, 0), pady=(0, 6))
+
+        def number(frame, title, value, low, high):
+            line = ttk.Frame(frame)
+            line.pack(fill="x", pady=(6, 0))
+            ttk.Label(line, text=title).pack(side="left")
+            variable = tk.StringVar(value=str(value))
+            ttk.Spinbox(line, from_=low, to=high, increment=1, textvariable=variable, width=5).pack(side="right")
+            return variable
+
+        label(text("win_heading"), style_name="Title.TLabel")
+        label(text("win_intro"))
         self.status = tk.StringVar()
-        ttk.Label(page, textvariable=self.status, wraplength=540).grid(row=row, column=0, sticky="ew", pady=(4, 14))
-        row += 1
-        actions = ttk.Frame(page)
-        actions.grid(row=row, column=0, sticky="ew", pady=(0, 18))
-        row += 1
-        self.start_button = ttk.Button(actions, text="Start in background", command=self._start)
+        place(ttk.Label(page, textvariable=self.status, wraplength=540), gap=14)
+        actions = place(ttk.Frame(page), gap=18)
+        self.start_button = ttk.Button(actions, text=text("win_start"), command=self._start)
         self.start_button.pack(side="left", padx=(0, 8))
-        self.stop_button = ttk.Button(actions, text="Stop filtering", command=self._stop)
+        self.stop_button = ttk.Button(actions, text=text("win_stop"), command=self._stop)
         self.stop_button.pack(side="left")
 
-        behavior = ttk.LabelFrame(page, text="Behavior", padding=12)
-        behavior.grid(row=row, column=0, sticky="ew", pady=(0, 16))
-        behavior.columnconfigure(0, weight=1)
-        row += 1
-        self.flags = {}
-        for index, (field, title) in enumerate((
-            ("enabled", "Filter enabled"), ("instant_trigger", "React immediately"),
-            ("escalate", "Increase the pause after repeated attempts"), ("beep", "Play a warning sound"),
-        )):
-            variable = tk.BooleanVar(value=getattr(self.settings, field))
-            self.flags[field] = variable
-            ttk.Checkbutton(behavior, text=title, variable=variable).grid(row=index, column=0, sticky="w", pady=4)
-        ttk.Label(behavior, text="Immediate mode reacts as soon as a word matches. An ordinary word's prefix can also match; add exceptions below. With it off, checking waits for a word boundary.",
-                  wraplength=500).grid(row=4, column=0, sticky="ew", pady=(8, 10))
-        duration = ttk.Frame(behavior)
-        duration.grid(row=5, column=0, sticky="ew")
-        ttk.Label(duration, text="Pause after a match, seconds").pack(side="left")
-        self.cooldown = tk.StringVar(value=str(self.settings.cooldown_seconds))
-        ttk.Spinbox(duration, from_=3, to=60, increment=1, textvariable=self.cooldown, width=5).pack(side="right")
+        behavior = group(text("win_behavior"))
+        checks(behavior, ("enabled", text("enabled"), None),
+               ("instant_trigger", text("instant"), text("instant_hint")),
+               ("erase_blocked", text("erase"), text("erase_hint")),
+               ("escalate", text("escalate"), None), ("beep", text("beep"), None))
+        self.cooldown = number(behavior, text("cooldown"), self.settings.cooldown_seconds, 3, 60)
 
-        languages = ttk.LabelFrame(page, text="Languages", padding=12)
-        languages.grid(row=row, column=0, sticky="ew", pady=(0, 16))
-        row += 1
-        for field, text in (("filter_ru", "Russian profanity"), ("filter_en", "English profanity")):
-            variable = tk.BooleanVar(value=getattr(self.settings, field))
-            self.flags[field] = variable
-            ttk.Checkbutton(languages, text=text, variable=variable).pack(anchor="w", pady=3)
+        checks(group(text("win_filter")), ("filter_ru", text("filter_ru"), None),
+               ("filter_en", text("filter_en"), None),
+               ("filter_abbreviations", f"{text('abbreviations')} ({text('abbreviations_hint').rstrip('.')})", None))
 
         self.editors = {}
         for field, title, hint in (
-            ("allow_words", "Allowed words", "Full words, one per line. Immediate matching waits while input is a prefix of an exception."),
-            ("extra_words", "My prohibited words", "One word per line. Pause filtering before entering a blocked word here."),
+            ("allow_words", text("allow_title"), text("allow_hint")),
+            ("extra_words", text("extra_title"), f"{text('extra_hint')} {text('win_extra_note')}"),
         ):
-            label(title)
-            label(hint)
+            label(title, style_name="Section.TLabel", gap=4)
+            label(hint, gap=6)
             editor = tk.Text(page, height=3, wrap="none", relief="solid", borderwidth=1,
                              font=("Segoe UI", 10), undo=False)
             editor.insert("1.0", "\n".join(getattr(self.settings, field)))
-            editor.grid(row=row, column=0, sticky="ew", pady=(0, 16))
-            row += 1
-            self.editors[field] = editor
+            self.editors[field] = place(editor, gap=16)
 
-        label("Add another language")
-        label("Place UTF-8 .txt files in the dictionary folder: one word per line; # starts a comment. A trailing * matches a word stem of at least 3 characters. Files reload automatically.")
-        ttk.Button(page, text="Open dictionary folder", command=self._open_dictionaries).grid(row=row, column=0, sticky="w", pady=(0, 16))
-        row += 1
-        label("Text is never logged. The background filter keeps only the current word in memory. Ctrl+Shift+F12 pauses filtering for 5 minutes.")
+        progress = group(text("stats_title"))
+        checks(progress, ("track_stats", text("track_stats"), text("track_stats_hint")))
+        self.stats_summary = tk.StringVar()
+        ttk.Label(progress, textvariable=self.stats_summary, wraplength=500).pack(anchor="w", pady=(4, 8))
+        self.reset_button = ttk.Button(progress, text=text("stats_reset"), command=self._reset_stats)
+        self.reset_button.pack(anchor="w")
+
+        other = group(text("win_other"))
+        self.pause_minutes = number(other, text("pause_minutes"), self.settings.pause_minutes, 1, 120)
+        label(text("pause_minutes_hint"), parent=other).pack(anchor="w", pady=(2, 0))
+        language_line = ttk.Frame(other)
+        language_line.pack(fill="x", pady=(12, 0))
+        ttk.Label(language_line, text=text("ui_language")).pack(side="left")
+        self.language_codes = {text(f"language_{choice}"): choice for choice in config.UI_LANGUAGES}
+        self.language = tk.StringVar(value=text(f"language_{self.settings.ui_language}"))
+        ttk.Combobox(language_line, textvariable=self.language, values=list(self.language_codes),
+                     state="readonly", width=12).pack(side="right")
+        label(text("ui_language_hint"), parent=other).pack(anchor="w", pady=(2, 0))
+
+        tester = group(text("tester_title"))
+        tester_line = ttk.Frame(tester)
+        tester_line.pack(fill="x")
+        self.test_entry = tk.StringVar()
+        entry = ttk.Entry(tester_line, textvariable=self.test_entry)
+        entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        entry.bind("<Return>", lambda _event: self._test_word())
+        ttk.Button(tester_line, text=text("tester_button"), command=self._test_word).pack(side="right")
+        self.test_result = tk.StringVar(value=f"{text('tester_note')} {text('win_extra_note')}")
+        ttk.Label(tester, textvariable=self.test_result, wraplength=500).pack(anchor="w", pady=(8, 0))
+
+        label(text("dictionaries_title"), style_name="Section.TLabel", gap=4)
+        label(f"{text('dictionaries_text')} {text('win_dictionaries_note')}")
+        place(ttk.Button(page, text=text("open_dictionaries"), command=self._open_dictionaries), gap=16, sticky="w")
+        label(text("win_privacy"))
 
         footer = ttk.Frame(root, padding=(18, 12))
         footer.grid(row=1, column=0, sticky="ew")
@@ -202,21 +234,35 @@ class Preferences:
         ttk.Label(footer, textvariable=self.message, wraplength=560).grid(row=0, column=0, sticky="ew", pady=(0, 8))
         buttons = ttk.Frame(footer)
         buttons.grid(row=1, column=0, sticky="ew")
-        ttk.Button(buttons, text="Pause 5 minutes", command=self._pause).pack(side="left", padx=(0, 8))
-        ttk.Button(buttons, text="Resume", command=self._resume).pack(side="left")
-        ttk.Button(buttons, text="Save settings", command=self._save).pack(side="right")
+        self.pause_label = tk.StringVar()
+        ttk.Button(buttons, textvariable=self.pause_label, command=self._pause).pack(side="left", padx=(0, 8))
+        ttk.Button(buttons, text=text("resume_button"), command=self._resume).pack(side="left")
+        ttk.Button(buttons, text=text("save_button"), command=self._save).pack(side="right")
+        self.pause_minutes.trace_add("write", lambda *_: self._pause_length_changed())
+        self._pause_length_changed()
         self._refresh_status()
 
-    def _read_settings(self):
+    def _whole(self, variable, low, high, key):
         try:
-            seconds = int(self.cooldown.get())
+            value = int(variable.get())
         except ValueError:
-            raise ValueError("Pause must be a whole number from 3 to 60 seconds.") from None
-        if not 3 <= seconds <= 60:
-            raise ValueError("Pause must be from 3 to 60 seconds.")
+            raise ValueError(self.text(key)) from None
+        if not low <= value <= high:
+            raise ValueError(self.text(key))
+        return value
+
+    def _read_settings(self):
+        seconds = self._whole(self.cooldown, 3, 60, "win_cooldown_invalid")
+        minutes = self._whole(self.pause_minutes, 1, 120, "win_pause_invalid")
         values = {field: variable.get() for field, variable in self.flags.items()}
-        values.update({field: word_lines(editor.get("1.0", "end-1c")) for field, editor in self.editors.items()})
-        return replace(config.load(), cooldown_seconds=seconds, **values)
+        try:
+            for field, editor in self.editors.items():
+                values[field] = word_lines(editor.get("1.0", "end-1c"), blocked=field == "extra_words")
+        except WordError as error:
+            raise ValueError(self.text.word_error(error)) from None
+        choice = self.language.get()
+        return replace(config.load(), cooldown_seconds=seconds, pause_minutes=minutes,
+                       ui_language=self.language_codes.get(choice, choice), **values)
 
     def _save(self, *, paused_until=None):
         try:
@@ -225,19 +271,72 @@ class Preferences:
                 settings = replace(settings, paused_until=paused_until)
             save_settings(settings)
             self.settings = settings
-            self.message.set("Settings saved.")
+            self.message.set(self.text("saved"))
             return True
         except (OSError, ValueError) as error:
-            self.message.set(f"Could not save: {error}")
+            self.message.set(self.text("save_failed", error=error))
             return False
 
+    def _pause_length_changed(self):
+        try:
+            minutes = self._whole(self.pause_minutes, 1, 120, "win_pause_invalid")
+        except ValueError:
+            return
+        self.pause_label.set(self.text("pause_button", minutes=minutes))
+
     def _pause(self):
-        if self._save(paused_until=time.time() + 300):
-            self.message.set("Filtering paused for 5 minutes.")
+        try:
+            minutes = self._whole(self.pause_minutes, 1, 120, "win_pause_invalid")
+        except ValueError as error:
+            self.message.set(self.text("save_failed", error=error))
+            return
+        if self._save(paused_until=time.time() + minutes * 60):
+            self.message.set(self.text("paused", minutes=minutes))
 
     def _resume(self):
         if self._save(paused_until=0):
-            self.message.set("Filtering resumed if the background process is running.")
+            self.message.set(self.text("win_resumed"))
+
+    def _reset_stats(self):
+        try:
+            stats.reset(restart=config.load().track_stats)
+        except OSError as error:
+            self.message.set(str(error))
+            return
+        self._refresh_stats()
+        self.message.set(self.text("stats_reset_done"))
+
+    def _refresh_stats(self):
+        summary = stats.summary()
+        if summary.since is None:
+            self.stats_summary.set(self.text("stats_none"))
+        else:
+            self.stats_summary.set(
+                self.text("stats_counts", today=summary.today, week=summary.week, total=summary.total) + "\n"
+                + self.text("stats_clean", clean=summary.clean_days, best=summary.best_clean_days))
+        self.reset_button.configure(state="normal" if summary.since is not None else "disabled")
+
+    def _test_word(self):
+        value = self.test_entry.get().strip()
+        if not value:
+            self.test_result.set(self.text("tester_empty"))
+            return
+        try:
+            from .core import Matcher, judge
+            from .wordlists import WordLists
+
+            settings = self._read_settings()
+            lists = WordLists(config.wordlist_dir())
+            lists.reload()
+            verdict = judge(Matcher(settings, lists), settings, value)
+            if verdict.match is None:
+                self.test_result.set(self.text("tester_allowed"))
+            else:
+                self.test_result.set(self.text(
+                    "tester_blocked_now" if verdict.immediate else "tester_blocked_end",
+                    rule=self.text.rule(verdict.match)))
+        except (OSError, ValueError) as error:
+            self.test_result.set(self.text("tester_failed", error=error))
 
     def _start(self):
         self.flags["enabled"].set(True)
@@ -265,7 +364,7 @@ class Preferences:
         self.process_started = time.monotonic()
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="disabled")
-        self.message.set("Updating the background filter…")
+        self.message.set(self.text("win_updating"))
         self.root.after(100, self._poll_command)
 
     def _poll_command(self):
@@ -277,10 +376,11 @@ class Preferences:
                 return
             self.process.kill()
             output, error = self.process.communicate()
-            self.message.set("The background command timed out. Run Doctor from the launcher for details.")
+            self.message.set(self.text("win_timeout"))
         else:
             output, error = self.process.communicate()
-            self.message.set((output if self.process.returncode == 0 else error or output or "Could not update the background filter.").strip())
+            self.message.set((output if self.process.returncode == 0
+                              else error or output or self.text("win_update_failed")).strip())
         self.process = None
         self.start_button.configure(state="normal")
         self.stop_button.configure(state="normal")
@@ -296,16 +396,17 @@ class Preferences:
             running = None
         settings = config.load()
         if running is False:
-            text = "The background process is not running. Click Start in background."
+            status = self.text("win_not_running")
         elif running is None:
-            text = "Background status is unavailable. Start the filter, then use Doctor to verify it."
+            status = self.text("win_unavailable")
         elif not settings.enabled:
-            text = "The background process is running; filtering is disabled."
+            status = self.text("win_disabled")
         elif settings.paused_until > time.time():
-            text = "Filtering paused until " + time.strftime("%H:%M", time.localtime(settings.paused_until)) + "."
+            status = self.text("win_paused", time=time.strftime("%H:%M", time.localtime(settings.paused_until)))
         else:
-            text = "The background filter is running. You can close this settings window."
-        self.status.set(text)
+            status = self.text("win_running")
+        self.status.set(status)
+        self._refresh_stats()
         self.root.after(3000, self._refresh_status)
 
     def _open_dictionaries(self):
@@ -314,7 +415,7 @@ class Preferences:
             directory.mkdir(parents=True, exist_ok=True)
             os.startfile(str(directory))
         except (OSError, AttributeError) as error:
-            self.message.set(f"Dictionary folder: {directory}. {error}")
+            self.message.set(f"{self.text('dictionary_folder', path=directory)}. {error}")
 
     def _destroyed(self, event):
         if event.widget == self.root:
@@ -389,7 +490,8 @@ class Intervention:
     def _key_press(self, event):
         if event.keysym == "F12" and event.state & 0x0005 == 0x0005:
             try:
-                save_settings(replace(config.load(), paused_until=time.time() + 300))
+                settings = config.load()
+                save_settings(replace(settings, paused_until=time.time() + settings.pause_minutes * 60))
             except OSError:
                 pass
             self.closed = True

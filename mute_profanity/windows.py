@@ -26,7 +26,7 @@ import threading
 import time
 import unicodedata
 
-from . import config
+from . import config, stats
 from .core import Cooldown, Matcher, MAX_COMPOSITION
 from .wordlists import WordLists
 from .launch import command
@@ -66,10 +66,15 @@ class Decision:
 class Controller:
     """Bounded policy for keys forwarded to an ordinary text field.
 
-    ``erase`` counts only previously forwarded, single BMP characters; the
-    matching current key has not been forwarded. Native code rechecks focus
-    immediately before sending these Backspaces. A focus/mouse/edit reset
-    forfeits deletion rather than risking text from an earlier context.
+    While a word is being typed only a settled match reacts: one that no
+    further letter could turn into an ordinary word. Anything else is judged
+    when the word ends, at a boundary key or a mouse press.
+
+    ``erase`` counts only previously forwarded, single BMP characters of the
+    offending word; the matching current key has not been forwarded. Native
+    code rechecks focus immediately before sending these Backspaces. A
+    focus/mouse/edit reset forfeits deletion rather than risking text from
+    an earlier context.
     """
 
     def __init__(self, settings=None, matcher=None, cooldown=None):
@@ -112,17 +117,40 @@ class Controller:
     def blocking(self, now=None, wall_time=None):
         return self.active(wall_time) and self.cooldown.remaining(now) > 0
 
-    def _reject(self, event, settings, now):
-        erase = (len(self.text) if self.erasable and event.can_erase
-                 and not event.shortcut and self.focus == event.focus else 0)
+    def _reject(self, event, settings, now, judged, *, withheld=0, trailing=0):
+        """Start the cooldown and say how much of the field to erase.
+
+        ``judged`` is the matching run. Its last ``withheld`` characters were
+        never forwarded; ``trailing`` forwarded characters follow it.
+        """
+        erase = 0
+        if (settings.erase_blocked and self.erasable and event.can_erase and not event.shortcut
+                and self.focus == event.focus):
+            erase = max(0, self._rules[1].offending_length(judged) - withheld) + trailing
         seconds = self.cooldown.hit(settings, now)
         self.reset()
         return Decision(True, erase, seconds, reload=True)
 
+    def pointer(self, focus=None, *, can_erase=True, now=None, wall_time=None) -> Decision:
+        """A mouse press ends the word as a boundary key does.
+
+        It may be a Send button, so an unsafe word is rejected before the
+        press reaches the application. A safe press only ends the tracking.
+        """
+        if self.blocking(now, wall_time):
+            self.reset()
+            return Decision(suppress=True)
+        settings, matcher = self._rules
+        if self.text and self.active(wall_time) and matcher.detect(self.text):
+            return self._reject(KeyEvent(key="boundary", focus=focus, can_erase=can_erase),
+                                settings, now, self.text)
+        self.reset()
+        return Decision()
+
     def process(self, event: KeyEvent, *, now=None, wall_time=None) -> Decision:
         wall_time = time.time() if wall_time is None else wall_time
         if event.emergency and event.down:
-            self.local_pause_until = wall_time + 300
+            self.local_pause_until = wall_time + self.settings.pause_minutes * 60
             self.cooldown.cancel()
             self.reset()
             return Decision(suppress=True, pause=True)
@@ -144,7 +172,7 @@ class Controller:
         # word until the actual shortcut so Ctrl+Enter cannot bypass checking.
         if event.key == "boundary" or (event.text and event.text.isspace()):
             if self.text and matcher.detect(self.text):
-                return self._reject(event, settings, now)
+                return self._reject(event, settings, now, self.text)
             self.reset()
             return Decision(reload=True)
         if event.shortcut:
@@ -153,11 +181,10 @@ class Controller:
         if event.key == "backspace":
             if self.text:
                 candidate = self.text[:-1]
-                if (settings.instant_trigger and matcher.detect(candidate)
-                        and not matcher.allows_completion(candidate)):
-                    # The physical Backspace is withheld. Erase the original
-                    # tracked prefix, including the character it would remove.
-                    return self._reject(event, settings, now)
+                if settings.instant_trigger and matcher.typing(candidate):
+                    # The physical Backspace is withheld. Erase the offending
+                    # word and the character this Backspace would have removed.
+                    return self._reject(event, settings, now, candidate, trailing=1)
                 self.text = candidate
             return Decision()
         if event.key in {"navigation", "dead", "unknown"}:
@@ -179,9 +206,8 @@ class Controller:
             return Decision()
         was_empty = not self.text
         candidate = self.text + event.text
-        if (settings.instant_trigger and matcher.detect(candidate)
-                and not matcher.allows_completion(candidate)):
-            return self._reject(event, settings, now)
+        if settings.instant_trigger and matcher.typing(candidate):
+            return self._reject(event, settings, now, candidate, withheld=1)
         self.text = candidate
         self.focus = event.focus
         self.erasable = self.erasable and event.can_erase and event.focus is not None
@@ -215,6 +241,12 @@ class _Worker:
     def _run(self):
         previous = None
         lists = WordLists(config.wordlist_dir())
+        if self.controller.settings.track_stats:
+            try:
+                # A clean run is measured from the day the guard first ran.
+                stats.start()
+            except OSError:
+                pass
         while True:
             kind = self.messages.get()
             try:
@@ -227,6 +259,12 @@ class _Worker:
                     config.save(replace(current, paused_until=self.controller.local_pause_until))
                 elif kind == "penalty":
                     self._close_popup()
+                    if self.controller.settings.track_stats:
+                        try:
+                            stats.record()
+                        except OSError:
+                            # Counting is optional; the warning still appears.
+                            pass
                     seconds = math.ceil(self.controller.cooldown.remaining())
                     if seconds > 0:
                         self.popup = subprocess.Popen(
@@ -569,7 +607,6 @@ class _Native:
             data = ctypes.cast(pointer, ctypes.POINTER(_MOUSE)).contents
             if data.flags & 1 and data.dwExtraInfo == _INJECTION_TAG:
                 return self._next(code, message, pointer)
-            self.controller.reset()
             pairs = {0x0201: ("left", True), 0x0202: ("left", False),
                      0x0204: ("right", True), 0x0205: ("right", False),
                      0x0207: ("middle", True), 0x0208: ("middle", False),
@@ -577,16 +614,29 @@ class _Native:
             if message in pairs:
                 button, down = pairs[message]
                 if not down:
+                    self.controller.reset()
                     blocked = button in self.mouse_suppressed and button not in self.mouse_forwarded
                     self.mouse_suppressed.discard(button)
                     self.mouse_forwarded.discard(button)
                     return 1 if blocked else self._next(code, message, pointer)
-                if self.controller.blocking():
+                # A press ends the typed word. Judge it before the press can
+                # reach a Send button; the focus is only read when a word is
+                # actually being tracked.
+                focus, private = self._focus() if self.controller.text else (None, False)
+                decision = self.controller.pointer(focus, can_erase=bool(
+                    focus and focus[0] and focus[1] and not private))
+                if decision.erase:
+                    self._erase(decision.erase, focus)
+                if decision.seconds:
+                    self.worker.send("penalty")
+                if decision.suppress:
                     self.mouse_suppressed.add(button)
                     return 1
                 self.mouse_forwarded.add(button)
-            elif self.controller.blocking():
-                return 1  # Wheel/tilt during the cooldown.
+            else:
+                self.controller.reset()
+                if self.controller.blocking():
+                    return 1  # Wheel/tilt during the cooldown.
         except Exception:
             self.controller.reset()
         return self._next(code, message, pointer)

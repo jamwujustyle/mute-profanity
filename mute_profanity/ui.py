@@ -55,10 +55,9 @@ def _button(label: str, callback, *, primary: bool = False) -> Gtk.Button:
     return button
 
 
-def _words(view: Gtk.TextView) -> list[str]:
+def _lines(view: Gtk.TextView) -> list[str]:
     buffer = view.get_buffer()
-    text = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
-    return list(dict.fromkeys(line.strip().casefold() for line in text.splitlines() if line.strip()))
+    return buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True).splitlines()
 
 
 def _card() -> Gtk.Box:
@@ -67,13 +66,13 @@ def _card() -> Gtk.Box:
     return box
 
 
-def _row(parent: Gtk.Box, title: str, widget: Gtk.Widget, description: str | None = None) -> None:
+def _row(parent: Gtk.Box, title: str | Gtk.Widget, widget: Gtk.Widget, description: str | None = None) -> None:
     if parent.get_children():
         parent.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=15)
     row.get_style_context().add_class("setting-row")
     text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-    text.pack_start(_label(title), False, False, 0)
+    text.pack_start(title if isinstance(title, Gtk.Widget) else _label(title), False, False, 0)
     if description:
         subtitle = _label(description, muted=True)
         subtitle.set_max_width_chars(42)
@@ -87,17 +86,20 @@ def _row(parent: Gtk.Box, title: str, widget: Gtk.Widget, description: str | Non
 class Preferences(Gtk.Window):
     def __init__(self, *, playground: bool = False):
         super().__init__(title="Тише / Mute")
-        from . import config
+        from . import config, stats
+        from .i18n import Texts
 
         self.config = config
+        self.stats = stats
         self.settings = config.load()
+        self.text = text = Texts(self.settings.ui_language)
         self.setup_pending = False
         self.set_default_size(600, 700)
         self.set_size_request(470, 420)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.connect("destroy", self._destroy)
         header = Gtk.HeaderBar(title="Тише / Mute")
-        header.set_subtitle("Меньше брани. Больше смысла.")
+        header.set_subtitle(text("subtitle"))
         header.set_show_close_button(True)
         self.set_titlebar(header)
 
@@ -111,90 +113,114 @@ class Preferences(Gtk.Window):
         scroller.add(page)
 
         intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        title = _label("Привычку можно изменить")
+        title = _label(text("heading"))
         title.get_style_context().add_class("page-title")
         intro.pack_start(title, False, False, 0)
-        intro.pack_start(_label("Локальный фильтр брани с паузой после срабатывания.", muted=True), False, False, 0)
-        intro.pack_start(_label("Обычный набор остаётся привычным. При совпадении блокируется клавиша; уже введённые буквы нужно исправить самостоятельно.", muted=True), False, False, 0)
+        intro.pack_start(_label(text("intro"), muted=True), False, False, 0)
+        intro.pack_start(_label(text("intro_detail"), muted=True), False, False, 0)
         page.pack_start(intro, False, False, 0)
 
         self.status = _label("")
         self.status.get_style_context().add_class("status")
         page.pack_start(self.status, False, False, 0)
-        self.setup_button = _button("Запустить фильтр в фоне", self._activate, primary=True)
+        self.setup_button = _button(text("start_button"), self._activate, primary=True)
         self.setup_button.set_halign(Gtk.Align.START)
         self.setup_button.set_no_show_all(True)
         page.pack_start(self.setup_button, False, False, 0)
 
         behavior = _card()
         self.enabled = Gtk.Switch(active=self.settings.enabled)
-        _row(behavior, "Фильтр включён", self.enabled)
+        _row(behavior, text("enabled"), self.enabled)
         self.instant_trigger = Gtk.Switch(active=self.settings.instant_trigger)
-        _row(behavior, "Мгновенная реакция", self.instant_trigger,
-             "Сразу при совпадении. Если выключено — после пробела или Enter, когда слово уже введено. "
-             "Начало обычного слова тоже может совпасть; добавьте слово в исключения.")
-        self.cooldown = Gtk.SpinButton.new_with_range(3, 60, 1)
-        self.cooldown.set_value(self.settings.cooldown_seconds)
-        self.cooldown.set_numeric(True)
-        self.cooldown.set_width_chars(3)
-        _row(behavior, "Пауза после ругательства, с", self.cooldown)
+        _row(behavior, text("instant"), self.instant_trigger, text("instant_hint"))
+        self.erase_blocked = Gtk.Switch(active=self.settings.erase_blocked)
+        _row(behavior, text("erase"), self.erase_blocked, text("erase_hint"))
+        self.cooldown = self._spin(3, 60, self.settings.cooldown_seconds)
+        _row(behavior, text("cooldown"), self.cooldown)
         self.escalate = Gtk.Switch(active=self.settings.escalate)
-        _row(behavior, "Увеличивать паузу при повторах", self.escalate, "Быстрые повторные попытки приводят к более долгой паузе.")
+        _row(behavior, text("escalate"), self.escalate, text("escalate_hint"))
         self.beep = Gtk.Switch(active=self.settings.beep)
-        _row(behavior, "Звуковой сигнал", self.beep)
+        _row(behavior, text("beep"), self.beep)
         page.pack_start(behavior, False, False, 0)
 
         languages = _card()
         self.filter_ru = Gtk.Switch(active=self.settings.filter_ru)
         self.filter_en = Gtk.Switch(active=self.settings.filter_en)
-        _row(languages, "Русская брань", self.filter_ru)
-        _row(languages, "English profanity", self.filter_en)
+        self.filter_abbreviations = Gtk.Switch(active=self.settings.filter_abbreviations)
+        _row(languages, text("filter_ru"), self.filter_ru)
+        _row(languages, text("filter_en"), self.filter_en)
+        _row(languages, text("abbreviations"), self.filter_abbreviations, text("abbreviations_hint"))
         page.pack_start(languages, False, False, 0)
 
-        self.allow_words = self._word_editor(page, "Разрешённые слова", "Полные слова, по одному на строке. Пока ввод совпадает с началом исключения, мгновенная реакция откладывается.", self.settings.allow_words)
-        self.extra_words = self._word_editor(page, "Мои запрещённые слова", "Дополнительные слова; по одному слову на строке.", self.settings.extra_words)
+        self.allow_words = self._word_editor(page, text("allow_title"), text("allow_hint"), self.settings.allow_words)
+        self.extra_words = self._word_editor(page, text("extra_title"), text("extra_hint"), self.settings.extra_words)
 
-        dictionaries = Gtk.Expander(label="Добавить язык или свой словарь")
+        progress = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        heading = _label(text("stats_title"))
+        heading.get_style_context().add_class("section-title")
+        progress.pack_start(heading, False, False, 0)
+        counters = _card()
+        self.track_stats = Gtk.Switch(active=self.settings.track_stats)
+        _row(counters, text("track_stats"), self.track_stats, text("track_stats_hint"))
+        self.stats_summary = _label("")
+        self.stats_summary.set_max_width_chars(42)
+        self.reset_button = _button(text("stats_reset"), self._reset_stats)
+        _row(counters, self.stats_summary, self.reset_button)
+        progress.pack_start(counters, False, False, 0)
+        page.pack_start(progress, False, False, 0)
+
+        other = _card()
+        self.pause_minutes = self._spin(1, 120, self.settings.pause_minutes)
+        self.pause_minutes.connect("value-changed", self._pause_length_changed)
+        _row(other, text("pause_minutes"), self.pause_minutes, text("pause_minutes_hint"))
+        self.ui_language = Gtk.ComboBoxText()
+        for choice in config.UI_LANGUAGES:
+            self.ui_language.append(choice, text(f"language_{choice}"))
+        self.ui_language.set_active_id(self.settings.ui_language)
+        _row(other, text("ui_language"), self.ui_language, text("ui_language_hint"))
+        page.pack_start(other, False, False, 0)
+
+        dictionaries = Gtk.Expander(label=text("dictionaries_title"))
         dictionary_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         dictionary_content.set_margin_top(10)
-        dictionary_content.pack_start(_label("Поместите текстовый файл .txt в папку словарей. Любой язык: UTF-8, одно слово на строке. Строки с # — комментарии. Для корня слова добавьте * в конце; корень должен содержать минимум 3 буквы."), False, False, 0)
-        dictionary_content.pack_start(_label("Новые файлы и изменения подхватываются автоматически. Проверить результат можно ниже.", muted=True), False, False, 0)
-        dictionary_button = _button("Открыть словари", self._open_dictionaries)
+        dictionary_content.pack_start(_label(text("dictionaries_text")), False, False, 0)
+        dictionary_content.pack_start(_label(text("dictionaries_note"), muted=True), False, False, 0)
+        dictionary_button = _button(text("open_dictionaries"), self._open_dictionaries)
         dictionary_button.set_halign(Gtk.Align.START)
         dictionary_content.pack_start(dictionary_button, False, False, 0)
         dictionaries.add(dictionary_content)
         page.pack_start(dictionaries, False, False, 0)
 
-        setup = Gtk.Expander(label="Где работает фильтр и как переключать язык")
+        setup = Gtk.Expander(label=text("where_title"))
         instructions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         instructions.set_margin_top(10)
-        instructions.pack_start(_label("Работает только с источниками ввода «Тише EN» / «Тише RU» в приложениях с IBus. Super+Space — сменить язык. Ctrl+Shift+F12 — пауза на 5 минут."), False, False, 0)
-        instructions.pack_start(_label("Кнопка «Запустить фильтр в фоне» загружает метод ввода и заменяет обычные US/RU на Тише EN/RU. Другие раскладки сохраняются. После активации окно можно закрыть: IBus запускает фильтр самостоятельно при наборе.", muted=True), False, False, 0)
-        keyboard = _button("Настройки клавиатуры", self._open_keyboard)
+        instructions.pack_start(_label(text("where_text")), False, False, 0)
+        instructions.pack_start(_label(text("where_note"), muted=True), False, False, 0)
+        keyboard = _button(text("keyboard_settings"), self._open_keyboard)
         keyboard.set_halign(Gtk.Align.START)
         instructions.pack_start(keyboard, False, False, 0)
         setup.add(instructions)
         page.pack_start(setup, False, False, 0)
 
-        test = Gtk.Expander(label="Проверить слово")
+        test = Gtk.Expander(label=text("tester_title"))
         test.set_expanded(playground)
         test_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         test_content.set_margin_top(10)
         self.test_entry = Gtk.Entry()
         self.test_entry.set_property("im-module", "gtk-im-context-simple")
-        self.test_entry.set_placeholder_text("Введите слово для локальной проверки")
+        self.test_entry.set_placeholder_text(text("tester_placeholder"))
         self.test_entry.set_input_purpose(Gtk.InputPurpose.FREE_FORM)
         self.test_entry.connect("activate", self._test_word)
         test_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         test_row.pack_start(self.test_entry, True, True, 0)
-        test_row.pack_end(_button("Проверить", self._test_word), False, False, 0)
+        test_row.pack_end(_button(text("tester_button"), self._test_word), False, False, 0)
         test_content.pack_start(test_row, False, False, 0)
-        self.test_result = _label("Проверка использует текущие настройки и ничего не сохраняет.", muted=True)
+        self.test_result = _label(text("tester_note"), muted=True)
         test_content.pack_start(self.test_result, False, False, 0)
         test.add(test_content)
         page.pack_start(test, False, False, 0)
 
-        privacy = _label("Полностью офлайн · Без ИИ и подписок\nТекст не записывается в журнал. В памяти хранится только текущее набираемое слово.", muted=True)
+        privacy = _label(text("privacy"), muted=True)
         privacy.set_justify(Gtk.Justification.LEFT)
         page.pack_start(privacy, False, False, 0)
 
@@ -207,15 +233,23 @@ class Preferences(Gtk.Window):
         self.message = _label("")
         footer.pack_start(self.message, False, False, 0)
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.pause_button = _button("Пауза 5 минут", self._pause)
-        self.resume_button = _button("Продолжить", self._resume)
+        self.pause_button = _button(text("pause_button", minutes=self.settings.pause_minutes), self._pause)
+        self.resume_button = _button(text("resume_button"), self._resume)
         actions.pack_start(self.pause_button, False, False, 0)
         actions.pack_start(self.resume_button, False, False, 0)
-        actions.pack_end(_button("Сохранить", self._save, primary=True), False, False, 0)
+        actions.pack_end(_button(text("save_button"), self._save, primary=True), False, False, 0)
         footer.pack_start(actions, False, False, 0)
         outer.pack_start(footer, False, False, 0)
         self._refresh_status()
         self.status_timer = GLib.timeout_add_seconds(3, self._update_status)
+
+    @staticmethod
+    def _spin(low: int, high: int, value: int) -> Gtk.SpinButton:
+        spin = Gtk.SpinButton.new_with_range(low, high, 1)
+        spin.set_value(value)
+        spin.set_numeric(True)
+        spin.set_width_chars(3)
+        return spin
 
     @staticmethod
     def _word_editor(parent: Gtk.Box, title: str, hint: str, words: list[str]) -> Gtk.TextView:
@@ -241,20 +275,24 @@ class Preferences(Gtk.Window):
         return view
 
     def _read_settings(self):
-        allow_words = _words(self.allow_words)
-        extra_words = _words(self.extra_words)
-        if len(allow_words) > 1000 or len(extra_words) > 1000:
-            raise ValueError("В каждом списке может быть не больше 1000 слов.")
-        if any(len(word) > 128 for word in allow_words + extra_words):
-            raise ValueError("Слово не должно быть длиннее 128 символов.")
-        if any(any(char.isspace() for char in word) for word in allow_words + extra_words):
-            raise ValueError("Укажите по одному слову на строке, без пробелов внутри.")
+        from .words import WordError, cleaned
+
+        try:
+            allow_words = cleaned(_lines(self.allow_words), blocked=False)
+            extra_words = cleaned(_lines(self.extra_words), blocked=True)
+        except WordError as error:
+            raise ValueError(self.text.word_error(error)) from None
         # Preserve fields changed by the background process since this window opened.
         current = self.config.load()
         return replace(current, enabled=self.enabled.get_active(), instant_trigger=self.instant_trigger.get_active(),
+                       erase_blocked=self.erase_blocked.get_active(),
                        cooldown_seconds=self.cooldown.get_value_as_int(),
                        escalate=self.escalate.get_active(), filter_ru=self.filter_ru.get_active(),
                        filter_en=self.filter_en.get_active(), beep=self.beep.get_active(),
+                       filter_abbreviations=self.filter_abbreviations.get_active(),
+                       track_stats=self.track_stats.get_active(),
+                       pause_minutes=self.pause_minutes.get_value_as_int(),
+                       ui_language=self.ui_language.get_active_id() or "auto",
                        allow_words=allow_words, extra_words=extra_words)
 
     def _persist(self, *, paused_until: float | None = None) -> bool:
@@ -264,7 +302,7 @@ class Preferences(Gtk.Window):
                 settings = replace(settings, paused_until=paused_until)
             self.config.save(settings)
         except (OSError, ValueError) as error:
-            self.message.set_text(f"Не удалось сохранить: {error}")
+            self.message.set_text(self.text("save_failed", error=error))
             return False
         self.settings = settings
         self._refresh_status()
@@ -272,36 +310,60 @@ class Preferences(Gtk.Window):
 
     def _save(self, _button=None):
         if self._persist():
-            self.message.set_text("Настройки сохранены.")
+            self.message.set_text(self.text("saved"))
 
     def _pause(self, _button=None):
-        if self._persist(paused_until=time.time() + 300):
-            self.message.set_text("Пауза включена на 5 минут.")
+        minutes = self.pause_minutes.get_value_as_int()
+        if self._persist(paused_until=time.time() + minutes * 60):
+            self.message.set_text(self.text("paused", minutes=minutes))
 
     def _resume(self, _button=None):
         if self._persist(paused_until=0):
-            self.message.set_text("Пауза снята.")
+            self.message.set_text(self.text("resumed"))
+
+    def _pause_length_changed(self, spin):
+        self.pause_button.set_label(self.text("pause_button", minutes=spin.get_value_as_int()))
+
+    def _reset_stats(self, _button=None):
+        try:
+            self.stats.reset(restart=self.config.load().track_stats)
+        except OSError as error:
+            self.message.set_text(str(error))
+            return
+        self._refresh_stats()
+        self.message.set_text(self.text("stats_reset_done"))
+
+    def _refresh_stats(self):
+        summary = self.stats.summary()
+        if summary.since is None:
+            self.stats_summary.set_text(self.text("stats_none"))
+        else:
+            self.stats_summary.set_text(
+                self.text("stats_counts", today=summary.today, week=summary.week, total=summary.total) + "\n"
+                + self.text("stats_clean", clean=summary.clean_days, best=summary.best_clean_days))
+        self.reset_button.set_sensitive(summary.since is not None)
 
     def _refresh_status(self):
+        self._refresh_stats()
         if self.setup_pending:
-            self.status.set_text("Загружаем метод ввода. Это займёт несколько секунд…")
+            self.status.set_text(self.text("status_loading"))
             self.setup_button.set_sensitive(False)
             return
-        from .desktop import status
+        from .desktop import status, status_message_en
         activation = status()
         if not activation.ready:
-            self.status.set_text(activation.message)
+            self.status.set_text(activation.message if self.text.language == "ru"
+                                 else status_message_en(activation))
         elif not self.settings.enabled:
-            self.status.set_text("Фильтр выключен. Включите его и сохраните настройки.")
+            self.status.set_text(self.text("status_disabled"))
         elif self.settings.paused_until > time.time():
             until = time.strftime("%H:%M", time.localtime(self.settings.paused_until))
-            self.status.set_text(f"Пауза до {until}. Затем фильтр продолжит работу.")
+            self.status.set_text(self.text("status_paused", time=until))
         else:
-            self.status.set_text("Активен источник Тише. Фильтр работает в фоне; окно настроек можно закрыть.")
+            self.status.set_text(self.text("status_active"))
             from .gnome_modal import is_available
             if not is_available():
-                self.status.set_text(self.status.get_text() +
-                    "\nБлокировка всего рабочего стола GNOME включится после нового входа в сеанс.")
+                self.status.set_text(self.status.get_text() + "\n" + self.text("status_modal_pending"))
         self.setup_button.set_sensitive(True)
         self.setup_button.set_visible(not activation.ready or not self.settings.enabled)
         self.resume_button.set_sensitive(self.settings.paused_until > time.time())
@@ -319,7 +381,7 @@ class Preferences(Gtk.Window):
         try:
             subprocess.Popen(["gnome-control-center", "keyboard"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
-            self.message.set_text("Откройте настройки системы → Клавиатура → Источники ввода.")
+            self.message.set_text(self.text("keyboard_fallback"))
 
     def _activate(self, _button=None):
         if self.setup_pending:
@@ -342,9 +404,9 @@ class Preferences(Gtk.Window):
         try:
             _ok, output, error = process.communicate_utf8_finish(result)
             if process.get_successful():
-                self.message.set_text("Источники настроены. Текущий статус показан выше. Super+Space — сменить язык.")
+                self.message.set_text(self.text("activation_done"))
             else:
-                self.message.set_text((error or output or "Не удалось включить фильтр.").strip())
+                self.message.set_text((error or output or self.text("activation_failed")).strip())
         except GLib.Error as error:
             self.message.set_text(str(error))
         self._refresh_status()
@@ -355,30 +417,29 @@ class Preferences(Gtk.Window):
             directory.mkdir(parents=True, exist_ok=True)
             subprocess.Popen(["xdg-open", str(directory)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
-            self.message.set_text(f"Папка словарей: {directory}")
+            self.message.set_text(self.text("dictionary_folder", path=directory))
 
     def _test_word(self, _button=None):
         value = self.test_entry.get_text().strip()
         if not value:
-            self.test_result.set_text("Введите слово для проверки.")
+            self.test_result.set_text(self.text("tester_empty"))
             return
         try:
-            from .core import Matcher
+            from .core import Matcher, judge
             from .wordlists import WordLists
 
             settings = self._read_settings()
             lists = WordLists(self.config.wordlist_dir())
             lists.reload()
-            result = Matcher(settings, lists).detect(value)
-            if result:
-                language = getattr(result, "language", None)
-                language_text = {"ru": "русский", "en": "английский", "custom": "мой словарь"}.get(language, language)
-                suffix = f" · {language_text}" if language_text else ""
-                self.test_result.set_text(f"Будет заблокировано{suffix}.")
+            verdict = judge(Matcher(settings, lists), settings, value)
+            if verdict.match is None:
+                self.test_result.set_text(self.text("tester_allowed"))
             else:
-                self.test_result.set_text("Разрешено текущими правилами.")
+                self.test_result.set_text(self.text(
+                    "tester_blocked_now" if verdict.immediate else "tester_blocked_end",
+                    rule=self.text.rule(verdict.match)))
         except (OSError, ValueError) as error:
-            self.test_result.set_text(f"Не удалось проверить: {error}")
+            self.test_result.set_text(self.text("tester_failed", error=error))
 
 
 class Intervention(Gtk.Window):
@@ -476,7 +537,8 @@ class Intervention(Gtk.Window):
         emergency = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
         if event.keyval == Gdk.KEY_F12 and event.state & emergency == emergency:
             try:
-                self.config.save(replace(self.config.load(), paused_until=time.time() + 300))
+                settings = self.config.load()
+                self.config.save(replace(settings, paused_until=time.time() + settings.pause_minutes * 60))
             except OSError:
                 pass
             self.destroy()

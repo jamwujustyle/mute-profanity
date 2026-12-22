@@ -2,6 +2,12 @@
   "uuid": "mute-profanity@local",
   "name": "Mute Profanity Cooldown",
   "description": "A local, temporary desktop cooldown for the offline Mute profanity filter.",
-  "shell-version": ["46"],
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
   "version": 1
 }

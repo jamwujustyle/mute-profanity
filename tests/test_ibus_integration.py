@@ -162,7 +162,15 @@ class IBusIntegration(unittest.TestCase):
                         "IBus lifecycle clears may be empty, but no visible preedit is permitted")
 
     def switch(self, name):
-        self.rpc("SetEngine", self.GLib.Variant("(s)", (name,)))
+        try:
+            self.rpc("SetEngine", self.GLib.Variant("(s)", (name,)))
+        except self.GLib.Error:
+            # Newer IBus daemons refuse a per-context engine while the default
+            # use-global-engine policy is on. The focused test context then
+            # follows the private daemon's global engine, as it does in GNOME.
+            self.complete_async(
+                lambda callback: self.bus.set_global_engine_async(name, 1500, None, callback, None),
+                lambda source, response: source.set_global_engine_async_finish(response))
         description = self.complete_async(
             lambda callback: self.client.get_engine_async(1500, None, callback, None),
             lambda source, response: source.get_engine_async_finish(response))
@@ -210,17 +218,134 @@ class IBusIntegration(unittest.TestCase):
 
     def test_immediate_russian_rejects_only_final_letter_without_space(self):
         self.switch("mute-ru")
-        self.type_text("су", unicode_keyvals=True)
-        self.assertEqual(self.engine.composition.text, "су")
+        self.type_text("бл", unicode_keyvals=True)
+        self.assertEqual(self.engine.composition.text, "бл")
         self.assertEqual(self.runtime.cooldown.remaining(), 0)
-        self.type_text("к", unicode_keyvals=True)
-        self.assertEqual(self.engine.composition.text, "сук")
+        # "бля" also begins ordinary words (бляха, бляшка): it waits.
+        self.type_text("я", unicode_keyvals=True)
+        self.assertEqual(self.engine.composition.text, "бля")
         self.assertEqual(self.runtime.cooldown.remaining(), 0)
-        self.type_text("а", unicode_keyvals=True, blocked_last=True)
+        self.type_text("д", unicode_keyvals=True, blocked_last=True)
         self.assertEqual(self.engine.composition.text, "")
         self.assertGreater(self.runtime.cooldown.remaining(), 0)
         self.assertEqual(self.runtime.cooldown.strikes, 1)
         self.assertEqual(self.commits, [])
+
+    def test_immediate_mode_lets_ordinary_words_and_numbers_through(self):
+        for word in ("assume", "assistant", "cocktail", "arsenal", "cumulative", "dickens",
+                     "prickly", "hernia", "ebitda", "xerox", "shiitake", "4551234", "3614",
+                     "381", "a55", "eb1", "5ht"):
+            with self.subTest(word=word):
+                self.type_text(word)
+                self.assertEqual(self.engine.composition.text, word)
+                self.assertFalse(self.press(self.IBus.KEY_space))
+        self.switch("mute-ru")
+        for word in ("себя", "себе", "соскучился", "хулиган", "бляшка", "Херсон", "педикюр",
+                     "высшую", "суккулент", "ассортимент"):
+            with self.subTest(word=word):
+                self.type_text(word, unicode_keyvals=True)
+                self.assertEqual(self.engine.composition.text, word)
+                self.assertFalse(self.press(self.IBus.KEY_space))
+        self.assertEqual(self.runtime.cooldown.remaining(), 0)
+        self.assertEqual(self.runtime.cooldown.strikes, 0)
+        self.assertEqual(self.commits, [])
+
+    def test_ambiguous_word_is_rejected_when_it_ends(self):
+        for ending in (self.IBus.KEY_space, self.IBus.KEY_Return, ord("."), ord(",")):
+            with self.subTest(ending=ending):
+                self.runtime.cooldown.cancel()
+                self.type_text("ass")
+                self.assertEqual(self.runtime.cooldown.remaining(), 0)
+                self.assertTrue(self.press(ending))
+                self.assertEqual(self.engine.composition.text, "")
+                self.assertGreater(self.runtime.cooldown.remaining(), 0)
+        self.assertEqual(self.commits, [])
+
+    def test_blocked_word_is_erased_only_when_the_application_confirms_it(self):
+        capabilities = int(self.IBus.Capabilite.PREEDIT_TEXT | self.IBus.Capabilite.AUXILIARY_TEXT |
+                           self.IBus.Capabilite.FOCUS | self.IBus.Capabilite.SURROUNDING_TEXT)
+        deletions = []
+        self.client.connect("delete-surrounding-text",
+                            lambda _client, offset, count: deletions.append((offset, count)))
+        self.client.set_capabilities(capabilities)
+        self.wait_for(lambda: self.engine.capabilities & int(self.IBus.Capabilite.SURROUNDING_TEXT),
+                      "the surrounding-text capability")
+
+        def field(text):
+            self.client.set_surrounding_text(self.IBus.Text.new_from_string(text), len(text), len(text))
+            self.drain()
+
+        # Immediate: the triggering letter is withheld, the forwarded part goes.
+        field("say fuc")
+        self.type_text("fuc")
+        self.type_text("k", blocked_last=True)
+        self.wait_for(lambda: bool(deletions), "erasing the forwarded letters")
+        self.assertEqual(deletions, [(-3, 3)])
+        # At a boundary: only the offending word, not the words joined to it.
+        deletions.clear()
+        self.runtime.cooldown.cancel()
+        field("hello,ass")
+        self.type_text("hello,ass")
+        self.assertTrue(self.press(self.IBus.KEY_space))
+        self.wait_for(lambda: bool(deletions), "erasing the offending word")
+        self.assertEqual(deletions, [(-3, 3)])
+        # A stale report is rechecked: the application answers a moment later.
+        deletions.clear()
+        self.runtime.cooldown.cancel()
+        field("say ")
+        self.type_text("fuc")
+        self.type_text("k", blocked_last=True)
+        self.assertEqual(deletions, [])
+        field("say fuc")
+        self.wait_for(lambda: bool(deletions), "erasing after the fresh report")
+        self.assertEqual(deletions, [(-3, 3)])
+        # The field does not end with the tracked word: nothing is deleted.
+        deletions.clear()
+        self.runtime.cooldown.cancel()
+        field("something else")
+        self.type_text("fuc")
+        self.type_text("k", blocked_last=True)
+        self.wait_for(lambda: self.engine.erase_pending is None, "the end of the confirmation wait")
+        self.assertEqual(deletions, [])
+        # A selection means the cursor is not simply after the word.
+        self.runtime.cooldown.cancel()
+        self.client.set_surrounding_text(self.IBus.Text.new_from_string("say fuc"), 7, 4)
+        self.drain()
+        self.type_text("fuc")
+        self.type_text("k", blocked_last=True)
+        self.assertEqual(deletions, [])
+        # A report that arrives after the short wait is too late to act on.
+        self.wait_for(lambda: self.engine.erase_pending is None, "the end of the confirmation wait")
+        field("say fuc")
+        self.assertEqual(deletions, [])
+        # Switched off: the word stays, as in applications without this support.
+        self.runtime.cooldown.cancel()
+        self.config.save(replace(self.config.load(), erase_blocked=False))
+        self.runtime.reload()
+        field("say fuc")
+        self.type_text("fuc")
+        self.type_text("k", blocked_last=True)
+        self.drain(0.1)
+        self.assertEqual(deletions, [])
+        self.assertEqual(self.commits, [])
+
+    def test_each_reaction_is_counted_without_reloading_rules(self):
+        from mute_profanity import stats
+
+        before = stats.summary().total
+        matcher = self.runtime.matcher
+        self.type_text("fuc")
+        self.type_text("k", blocked_last=True)
+        self.drain(0.1)
+        self.assertEqual(stats.summary().total, before + 1)
+        self.assertEqual(stats.summary().clean_days, 0)
+        self.assertIs(self.runtime.matcher, matcher, "writing counters must not look like a settings change")
+        self.runtime.cooldown.cancel()
+        self.config.save(replace(self.config.load(), track_stats=False))
+        self.runtime.reload()
+        self.type_text("fuc")
+        self.type_text("k", blocked_last=True)
+        self.assertEqual(stats.summary().total, before + 1)
 
     def test_immediate_english_rejects_final_letter_and_shares_cooldown(self):
         original = self.engine
@@ -242,14 +367,21 @@ class IBusIntegration(unittest.TestCase):
     def test_immediate_custom_language_word_reloads_and_blocks_on_last_letter(self):
         path = self.config.wordlist_dir() / "el-immediate-test.txt"
         try:
-            path.write_text("βρισιά\n", encoding="utf-8")
+            path.write_text("βρισιά*\nλέξη\n", encoding="utf-8")
             self.wait_for(lambda: bool(self.engine.composition.matcher.detect("βρισιά")),
                           "automatic custom-language word-list reload")
             self.type_text("βρισι", unicode_keyvals=True)
             self.assertEqual(self.engine.composition.text, "βρισι")
             self.assertEqual(self.runtime.cooldown.remaining(), 0)
+            # A stem accepts any ending, so its last letter is enough.
             self.type_text("ά", unicode_keyvals=True, blocked_last=True)
             self.assertEqual(self.engine.composition.text, "")
+            self.assertGreater(self.runtime.cooldown.remaining(), 0)
+            # An exact word could still grow into another word: it waits.
+            self.runtime.cooldown.cancel()
+            self.type_text("λέξη", unicode_keyvals=True)
+            self.assertEqual(self.runtime.cooldown.remaining(), 0)
+            self.assertTrue(self.press(self.IBus.KEY_space))
             self.assertGreater(self.runtime.cooldown.remaining(), 0)
             self.assertEqual(self.commits, [])
         finally:
@@ -258,7 +390,7 @@ class IBusIntegration(unittest.TestCase):
     def test_immediate_composed_accent_uses_custom_word_filter(self):
         path = self.config.wordlist_dir() / "fr-immediate-test.txt"
         try:
-            path.write_text("café\n", encoding="utf-8")
+            path.write_text("café*\n", encoding="utf-8")
             self.wait_for(lambda: bool(self.engine.composition.matcher.detect("café")),
                           "the accented custom word")
             self.type_text("caf")
@@ -276,9 +408,9 @@ class IBusIntegration(unittest.TestCase):
         self.type_text("novelx")
         path = self.config.wordlist_dir() / "xx-backspace-test.txt"
         try:
-            path.write_text("novel\n", encoding="utf-8")
+            path.write_text("novel*\n", encoding="utf-8")
             self.wait_for(lambda: bool(self.engine.composition.matcher.detect("novel")),
-                          "the new exact custom word")
+                          "the new custom stem")
             self.assertEqual(self.engine.composition.text, "novelx")
             self.assertEqual(self.runtime.cooldown.remaining(), 0)
             self.assertFalse(self.press(self.IBus.KEY_BackSpace))
@@ -327,7 +459,7 @@ class IBusIntegration(unittest.TestCase):
         self.commits.clear()
         path = self.config.wordlist_dir() / "fr-test.txt"
         try:
-            path.write_text("café\n", encoding="utf-8")
+            path.write_text("café*\n", encoding="utf-8")
             self.wait_for(lambda: bool(self.engine.composition.matcher.detect("café")),
                           "automatic word-list reload")
             self.type_text("caf")
@@ -388,8 +520,9 @@ class IBusIntegration(unittest.TestCase):
         self.type_text("Привет", unicode_keyvals=True)
         self.assertFalse(self.press(self.IBus.KEY_space))
         self.assertEqual(self.commits, [])
-        self.type_text("бл", unicode_keyvals=True)
-        self.type_text("я", unicode_keyvals=True, blocked_last=True)
+        self.type_text("бля", unicode_keyvals=True)
+        self.assertEqual(self.runtime.cooldown.remaining(), 0)
+        self.assertTrue(self.press(self.IBus.KEY_space))
         self.assertEqual(self.commits, [])
         self.assertGreater(self.runtime.cooldown.remaining(), 0)
 
@@ -451,8 +584,11 @@ class IBusIntegration(unittest.TestCase):
     def test_emergency_pause_cancels_cooldown_and_passes_input(self):
         self.type_text("fuck", blocked_last=True)
         modifiers = int(self.IBus.ModifierType.CONTROL_MASK | self.IBus.ModifierType.SHIFT_MASK)
+        self.config.save(replace(self.config.load(), pause_minutes=12))
+        self.runtime.reload()
         self.assertTrue(self.press(self.IBus.KEY_F12, modifiers))
-        self.assertGreater(self.config.load().paused_until, time.time() + 290)
+        self.assertGreater(self.config.load().paused_until, time.time() + 12 * 60 - 10)
+        self.assertLess(self.config.load().paused_until, time.time() + 12 * 60 + 10)
         self.assertEqual(self.runtime.cooldown.remaining(), 0)
         self.assertFalse(self.press(ord("a")))
         self.assertEqual(self.engine.composition.text, "")
