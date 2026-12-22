@@ -1,5 +1,55 @@
 # Verification
 
+## 22 December 2026 — the C input-method engine (unreleased)
+
+`src/linux` is the IBus engine rebuilt in C on top of the C core. It is not
+installed by anything yet. Observed on Ubuntu 26.04.1 with IBus 1.5.34-rc2 and
+GLib from the same release; every run used a private D-Bus, a private
+`ibus-daemon` and temporary folders, and the desktop's input sources were
+unchanged afterwards.
+
+### Checks
+
+- `tools/test-ibus.sh` against the C engine: 32 checks, all passed. They are
+  the same 32 that the Python engine passes, driven through a real IBus input
+  context: ordinary words and numbers pass with no commit and no preedit, the
+  key that completes a blocked word is withheld, erasing happens only where
+  the application confirms the text, password and other non-message fields are
+  never tracked, Compose sequences, the pause shortcut, reloading of settings
+  and word lists, and the counters.
+- The same 32 checks with the engine built under AddressSanitizer and UBSan,
+  with leak detection: passed, no report.
+- In these runs GLib and IBus complaints about misuse stop the engine
+  (`G_DEBUG=fatal-criticals`); none occurred.
+
+### Measured at rest
+
+Each engine was started in the private session, used for one ordinary
+sentence through an input context, and left alone for five seconds
+(`tools/measure-engine.py`).
+
+| Measurement | C engine | Python engine |
+| --- | ---: | ---: |
+| Resident memory | 8.1 MiB | 35.1 MiB |
+| Of which private to the process | 1.0 MiB | 16.8 MiB |
+| Proportional share (shared pages divided among their users) | 1.1 MiB | 18.4 MiB |
+| Time from start until registered with IBus | 0.015 s | 0.19 s |
+| CPU over the five idle seconds | 0.00% | 0.00% |
+
+Most of the C engine's resident memory is GLib, GIO and IBus library pages
+that other desktop programs already keep in memory.
+
+### Not observed
+
+- The C engine in a real desktop session, typing into real applications: it is
+  not installed or activated anywhere.
+- The whole-desktop cooldown and the fallback window from the C engine: the
+  checks run with the display of the cooldown switched off, as the Python
+  checks do. The C client of the GNOME extension is compiled but not yet
+  exercised.
+- IBus versions other than 1.5.34-rc2 on this machine; the workflow runs the
+  checks on the GitHub runner's version.
+
 ## 22 December 2026 — the C core (unreleased)
 
 `src/core` is the first part of the rebuild in C: the rules, typing logic,

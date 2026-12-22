@@ -1,8 +1,23 @@
 #!/usr/bin/env bash
 # Run the real IBus adapter against private D-Bus/IBus instances only.
+#
+# The Python engine is checked by default. To check the C engine, build it
+# with `make linux` and name its probe:
+#     MUTE_ENGINE_PROBE=build/engine-probe tools/test-ibus.sh
+#
+# With arguments, the private session runs that command instead of the checks:
+#     tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py build/mute-engine
 set -euo pipefail
 
 task_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ -n "${MUTE_ENGINE_PROBE:-}" ]]; then
+    MUTE_ENGINE_PROBE=$(realpath -- "$MUTE_ENGINE_PROBE")
+    if [[ ! -x "$MUTE_ENGINE_PROBE" ]]; then
+        printf 'The engine probe %s is missing; run `make linux` first.\n' "$MUTE_ENGINE_PROBE" >&2
+        exit 1
+    fi
+    export MUTE_ENGINE_PROBE
+fi
 for dependency in dbus-run-session ibus-daemon timeout /usr/bin/python3; do
     if ! command -v "$dependency" >/dev/null 2>&1; then
         printf 'Missing system dependency: %s\n' "$dependency" >&2
@@ -92,6 +107,10 @@ if [[ ! -S "$test_root/ibus.sock" ]]; then
 fi
 
 cd -- "$task_root"
+if (($#)); then
+    timeout --signal=TERM --kill-after=2s 120s "$@"
+    exit $?
+fi
 if ! timeout --signal=TERM --kill-after=2s 45s /usr/bin/python3 -m unittest \
     discover -s tests -p test_ibus_integration.py -v; then
     cat "$test_root/ibus.log" >&2
