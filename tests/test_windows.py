@@ -1,5 +1,7 @@
 import ctypes
 from dataclasses import replace
+from datetime import date
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -504,11 +506,14 @@ class WindowsReadinessTests(unittest.TestCase):
 
 
 class WindowsWorkerTests(unittest.TestCase):
-    def run_messages(self, controller, messages, *, save_error=None):
-        from mute_profanity import windows
+    def run_messages(self, controller, messages, *, save_error=None, popen=None):
+        """Run the worker loop on this thread, with every file kept in a temporary folder."""
+        from mute_profanity import stats, windows
 
         with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(os.environ, {"XDG_CONFIG_HOME": directory, "LOCALAPPDATA": directory}), \
              patch.object(windows.threading, "Thread"), \
+             patch.object(windows.subprocess, "Popen", popen or Mock()), \
              patch.object(windows.config, "wordlist_dir", return_value=Path(directory)), \
              patch.object(windows.config, "load", return_value=Settings()), \
              patch.object(windows.config, "save", side_effect=save_error):
@@ -516,6 +521,22 @@ class WindowsWorkerTests(unittest.TestCase):
             for message in [*messages, "stop"]:
                 worker.messages.put(message)
             worker._run()
+            return stats.summary() if stats.stats_path().exists() else None
+
+    def test_counting_starts_with_the_guard_and_each_penalty_is_counted(self):
+        controller = Controller(Settings(escalate=False))
+        started = self.run_messages(controller, [])
+        self.assertEqual((started.total, started.since), (0, date.today().isoformat()))
+        controller.cooldown.hit(controller.settings)
+        popen = Mock()
+        counted = self.run_messages(controller, ["penalty", "penalty"], popen=popen)
+        self.assertEqual((counted.total, counted.today), (2, 2))
+        self.assertEqual(popen.call_count, 2)
+
+    def test_counting_turned_off_writes_nothing(self):
+        controller = Controller(Settings(escalate=False, track_stats=False))
+        controller.cooldown.hit(controller.settings)
+        self.assertIsNone(self.run_messages(controller, ["penalty"]))
 
     def test_failed_pause_save_and_background_reload_preserve_emergency_pause(self):
         controller = Controller()

@@ -38,8 +38,9 @@ Git metadata, credentials, caches, local settings, tests and build directories.
 The source package uses the distro's Python/GTK/IBus libraries rather than
 shipping a large independent desktop runtime.
 
-Supported automatic setup currently targets Ubuntu 24.04 GNOME 46. GNOME's
-whole-desktop cooldown companion requires one new login after initial staging.
+Supported automatic setup currently targets Ubuntu GNOME, versions 46 to 50.
+GNOME's whole-desktop cooldown companion requires one new login after initial
+staging.
 No administrator rights are required for the per-user application installation.
 
 ## Verification
@@ -52,6 +53,21 @@ python3 -m unittest discover -s tests -v
 bash tools/test-ibus.sh
 bash tools/test-ui.sh
 bash tools/test-gnome.sh
+```
+
+`tools/test-gnome.sh` starts a private Shell: nested on Xvfb through GNOME 48,
+headless with one virtual monitor from GNOME 49, where the nested backend no
+longer exists.
+
+After changing a detection rule, audit it against ordinary vocabulary. The
+audit checks every word twice, finished and letter by letter, and prints what
+the rules would block. Real profanity in the list is expected output; an
+ordinary word belongs in `mute_profanity/innocent.py` with a regression test.
+
+```bash
+python3 tools/audit.py /usr/share/dict/words
+python3 tools/audit.py --numbers 1000000
+python3 tools/audit.py --encoding cp1251 russian-forms.txt
 ```
 
 The optional native Chrome autocomplete regression uses a fresh profile and

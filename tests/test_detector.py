@@ -130,6 +130,7 @@ class DetectorTests(unittest.TestCase):
             "sukiyaki", "Fukushima", "Doherty", "Dermot", "dermoid", "xerography", "Kherson",
             "pussycat", "pussyfoot", "retardant", "prickly", "arsenic", "Scunthorpe's", "shittim",
             "Jobim", "EBITDA", "SEBI", "assassination", "cumulonimbus", "cocker", "dickey",
+            "сучья", "сучьев", "сучьям", "сучьями", "сучьях", "ссебя",
         ]
         for word in words:
             with self.subTest(word=word):
@@ -153,6 +154,13 @@ class DetectorTests(unittest.TestCase):
         for word, trigger in settled.items():
             with self.subTest(word=word):
                 self.assertEqual(_typed_trigger(word), trigger)
+
+    def test_boughs_are_ordinary_but_the_adjective_stays_blocked(self):
+        for word in ("сучье", "сучьих", "сучьего", "сучка"):
+            with self.subTest(word=word):
+                self.assertIsNotNone(detect(word))
+        self.assertIsNone(_DEFAULT.typing("сучь"))
+        self.assertIsNotNone(_DEFAULT.typing("сучьих"))
 
     def test_typing_waits_while_a_word_could_still_be_innocent(self):
         for word in ("ass", "cock", "dick", "cum", "arse", "prick", "fuk", "sht", "shit", "retard",

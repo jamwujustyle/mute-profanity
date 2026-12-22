@@ -29,6 +29,10 @@ RU_WORDS = frozenset({
     "сухую", "всухую", "насухую", "безухую",
     # German "Herr" in Russian letters.
     "херр",
+    # Boughs: the plural of "сук". The adjective forms ("сучье", "сучьих") stay blocked.
+    "сучья", "сучьев", "сучьям", "сучьями", "сучьях",
+    # Dialect "с себя".
+    "ссебя",
 })
 RU_STEMS = (
     "себя", "себе", "себор", "себаст", "несебя", "отсебят", "всеблаг",

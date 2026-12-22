@@ -177,9 +177,10 @@ def uninstall():
 
 
 def doctor():
-    from . import windows
+    from . import __version__, windows
     running, ready = windows.is_running(), windows.is_ready()
     report = "\n".join((
+        f"Mute {__version__}",
         f"Background engine: {'running' if running else 'not running'}",
         f"Keyboard and mouse hooks: {'ready' if ready else 'not ready'}",
         f"Checking enabled: {config.load().enabled}",

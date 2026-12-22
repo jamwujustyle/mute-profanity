@@ -1,4 +1,104 @@
-# Verification — 22 October 2026
+# Verification
+
+## 22 December 2026 — version 0.3.0
+
+Observed on Ubuntu 26.04.1, GNOME Shell 50.1 (Wayland), IBus 1.5.34-rc2 and
+Python 3.14.4. The app was **not installed or activated** on that desktop:
+the checks below ran on private buses, private displays and temporary
+configuration folders. The input sources and Shell extensions of the desktop
+were read before and after and were unchanged.
+
+One exception was found and fixed during this work: a Windows worker test
+reached the real settings folder and left an empty counter file there (a start
+date and zero counts). The file was removed, the test now keeps its files in a
+temporary folder, and `tests/test_isolation.py` repeats the ordinary checks
+with an empty home folder and fails if any test writes into it.
+
+### Checks
+
+- **248 ordinary checks**: 200 ran and passed, 48 display/session checks are
+  skipped by normal discovery and run through the runners below. 73 of the
+  ordinary checks cover the Windows policy, native adapters with simulated
+  Win32 calls, and the Windows settings logic.
+- **32 real IBus integration checks passed** on a private D-Bus/IBus session.
+  New here: ordinary words and numbers typed in immediate mode reach the
+  application untouched; an ambiguous word is rejected when it ends; a blocked
+  word is erased only when the application's reported text confirms it; each
+  reaction is counted without reloading the rules. The harness now selects
+  the engine through the global-engine call when IBus refuses the per-context
+  one, as IBus 1.5.34 does.
+- **16 GTK checks passed** under a private Xvfb: the earlier activation,
+  status and cooldown checks, plus the new options, both interface languages,
+  the pause length, the word check, rejected personal words and the counters.
+  The window was rendered in English and in Russian and both screenshots were
+  inspected.
+- **1 GNOME Shell 50.1 runtime check passed** in a private headless Shell with
+  one virtual monitor. The production extension loaded, acquired the
+  full-stage modal grab, released it on expiry, and restored the overview
+  search hints on disable. GNOME 46 passed the same check in October; GNOME 47
+  to 49 are declared on that basis and were not run.
+- **The Windows settings window was built and rendered** on Linux Tk 8.6 under
+  a private Xvfb, in English and in Russian, and both screenshots were
+  inspected. This shows that the window constructs and lays out; it says
+  nothing about native Windows behaviour.
+
+### False-positive audit
+
+`tools/audit.py` checks every word twice: finished, and letter by letter the
+way immediate mode sees it.
+
+| Input | Checked | Blocked as a finished word | Blocked mid-typing only |
+| --- | ---: | ---: | ---: |
+| Integers below 1,000,000 | 1,000,000 | 0 | 0 |
+| `/usr/share/dict/american-english` | 104,334 | 117 | 0 |
+| `/usr/share/dict/british-english` | 103,494 | 117 | 0 |
+| English frequency list, top 50,000 | 50,000 | 147 | 0 |
+| Russian frequency list, top 50,000 | 50,000 | 145 | 0 |
+| Russian word forms (one audit run before the last six exceptions) | 1,532,628 | 262 | 0 |
+
+Version 0.2.0 on the same inputs: 199 integers below 100,000 were blocked
+outright and 396 more while being typed; the American dictionary had 333
+words blocked only while being typed, the English frequency list 128 and the
+Russian one 30.
+
+The finished-word matches were read. They are profanity and its derivatives,
+with these known exceptions that the rules still block: the names `Dick` and
+`Hui`, Japanese `suki`, and Russian `хули`, `хуле`, `хуля` (forms of
+"хулить"), `педерастия` and the `херить`/`похерить` family. The last six
+ordinary forms found in the large Russian run (`сучья`, `сучьев`, `сучьям`,
+`сучьями`, `сучьях`, `ссебя`) were added as exceptions afterwards and are
+covered by unit tests; the 1.5-million-form run was not repeated after that.
+
+This is a false-positive check. It does not measure how much profanity is
+caught.
+
+### Measured resource use
+
+| Measurement | Observed |
+| --- | ---: |
+| Idle engine-runtime resident memory | 34.73 MiB |
+| Idle CPU over a 5.01-second sample | 0.04% |
+| Mean matcher CPU per typed prefix, 126,000 checks | 12.15 µs |
+| Matcher-only peak memory | 15.58 MiB |
+
+Version 0.2.0 measured 34.82 MiB idle on the same machine, so the higher
+figure than October's comes from the newer Python and GI, not from this
+version. The benchmark now times the immediate-mode path on every prefix; the
+older finished-text path measured 8.11 µs per call for 0.2.0 here.
+
+### Not observed
+
+- Typing in ordinary applications on a live desktop with the installed source.
+  In particular, which applications report the text around the cursor, and so
+  allow the blocked word to be erased on Linux, is unknown.
+- Anything on native Windows. No Windows or Wine build was made for 0.3.0.
+- The Chrome omnibox regression (`tools/test-chrome.py`) was not re-run; its
+  `websocket` module was not available.
+- GNOME 47, 48 and 49.
+
+## 22 October 2026 — version 0.2.0
+
+The record below is the earlier one, kept as written.
 
 Built for Ubuntu 24.04, GNOME 46, IBus 1.5.29, Python 3.12.
 No model, API key, subscription, network client, keyboard-device permission,
