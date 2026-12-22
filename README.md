@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/cooldown.png" width="100%" alt="The cooldown screen: a ring counting down from 8 seconds with the symbols # @ $ % & ! flying out of it, then Watch your language, a line asking to rephrase, Try again in 8 seconds, and three counters: 3 today, 7 in the last 7 days, clean-day record 11.">
+  <img src="docs/images/demo.gif" width="100%" alt="A message box where “Ugh, the build broke again. What the fuc” is typed. The final k never arrives: the cooldown screen covers the display, with a ring counting down from 8 while the symbols # @ $ % &amp; ! fly out of it, then Watch your language, Find a better one, and three counters: 3 today, 7 in the last 7 days, clean-day record 11. When the ring runs out the message box returns, fuc is deleted and the line ends “What the heck.”">
 </p>
 
 Mute is a small guard for your own typing on Windows and Ubuntu GNOME. When you
