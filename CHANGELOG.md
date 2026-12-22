@@ -29,6 +29,13 @@
 
 ### For contributors
 
+- **Releases publish themselves.** Every merge into `master` that changes the
+  app becomes a release once the checks pass: the version and the changelog
+  heading are written by `tools/prepare-release.py`, committed as
+  `Release <version>`, tagged and published. The changelog decides the number:
+  `### Added`, `### Changed` or `### Removed` under `## Unreleased` raise the
+  minor number, anything else the patch number. Documentation and tests alone
+  publish nothing. Tags pushed by hand still work.
 - The Python implementation of the Linux app is removed from the repository:
   the input method, the settings window, the installer and `install-linux.sh`.
   The Python package remains for Windows and as the reference the C core is

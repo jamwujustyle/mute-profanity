@@ -34,18 +34,37 @@ Windows behavior still needs verification on real Windows hardware.
 
 ## Publishing a release
 
-Pushing a version tag publishes a release:
+Merging into `master` publishes a release by itself. Describe the change
+under `## Unreleased` at the top of `CHANGELOG.md`; nothing else is needed.
 
-1. Set the same version in `mute_profanity/__init__.py` (`__version__`) and
-   in `src/core/version.h` (`MUTE_VERSION`).
-2. Describe the version under a `## <version>` heading in `CHANGELOG.md`.
-3. Merge, then run the **Build downloadable applications** workflow once by
-   hand to see every download build and pass.
-4. Tag that commit and push the tag: `git tag v0.4.0 && git push origin v0.4.0`.
+When the **Tests** workflow has passed on the merge, the **Publish a release**
+workflow runs `tools/prepare-release.py`:
 
-The **Publish a release** workflow first checks that the tag matches both
-version statements and that the changelog has that section, so a mistyped tag
-publishes nothing. It then runs the build workflow and attaches
+- If only documentation, tests, workflows or the check tools changed since
+  the last release (`docs/`, `tests/`, `.github/`, `*.md`, and `tools/`
+  except the scripts that build the downloads), it stops: nothing is released.
+- Otherwise it picks the version. An Unreleased section with `### Added`,
+  `### Changed` or `### Removed` raises the minor number (0.4.0 to 0.5.0);
+  anything else raises the patch number (0.4.0 to 0.4.1). Without an
+  Unreleased section, the titles of the merged pull requests become the
+  release's section.
+- It writes the version into `mute_profanity/__init__.py`,
+  `src/core/version.h` (`MUTE_VERSION` and `MUTE_VERSION_NUMBERS`) and the
+  changelog heading (`## 0.5.0 — 22 December 2026`), commits that to
+  `master` as `Release 0.5.0`, and tags it `v0.5.0`. If `master` moved on
+  meanwhile, it pushes nothing, and the run for the newer merge releases both.
+
+To choose a version yourself, such as 1.0.0, set it in both files with its
+own `## 1.0.0` section in the changelog; the merge releases it as it stands.
+Pushing a tag by hand (`git tag v1.0.0 && git push origin v1.0.0`) still
+publishes that tag. **Run workflow** on **Publish a release** with a tag builds
+that tag again and, with **publish** ticked, publishes it, for instance after
+a run that failed; with no tag and **publish** off it shows which version the
+branch would release, without pushing anything.
+
+Every path first checks that the tag matches both version statements and that
+the changelog has that section, so a mistyped tag publishes nothing. It then
+runs the build workflow on the tag and attaches
 `Mute-Linux-x86_64.tar.gz`, `Mute-Linux-aarch64.tar.gz`,
 `Mute-Windows-x64.zip`, `install.sh` and `SHA256SUMS` to a GitHub release whose
 notes are the install instructions and the changelog section
