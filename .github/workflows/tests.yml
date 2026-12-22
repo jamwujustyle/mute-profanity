@@ -26,6 +26,26 @@ jobs:
       - name: Run the ordinary checks with the system Python
         run: /usr/bin/python3 -m unittest discover -s tests
 
+  c-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Build the C core and run its checks
+        run: make check
+      - name: Build and check it with a second compiler
+        run: make CC=clang BUILD=build/clang check
+      - name: Repeat the checks, and feed every reader damaged input, under the memory detectors
+        run: make check-sanitize FUZZ_ROUNDS=100000
+      - name: Confirm the Unicode tables are exactly what the generator writes
+        run: |
+          python tools/gen-unicode.py
+          git diff --exit-code -- src/core/unicode_data.h
+      - name: Compare every answer of the C core with the Python implementation
+        run: make compare PYTHON=python
+
   windows:
     runs-on: windows-latest
     steps:

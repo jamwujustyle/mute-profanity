@@ -1,5 +1,77 @@
 # Verification
 
+## 22 December 2026 — the C core (unreleased)
+
+`src/core` is the first part of the rebuild in C: the rules, typing logic,
+settings, counters and word lists. The installed app does not use it yet.
+Observed on Ubuntu 26.04.1 with GCC 15.2.0 and Python 3.14.4 (Unicode 16.0).
+Nothing was installed or activated; every check wrote only inside a temporary
+folder.
+
+### Agreement with the Python implementation
+
+`tools/differential.py` asks the C core and the Python modules the same
+questions and reports every difference. All of these agreed:
+
+| Compared | Comparisons |
+| --- | ---: |
+| The 19 rule patterns, character by character | 19 |
+| Category, letter, digit and space properties of every code point | 1,114,112 |
+| NFKC form and case folding of every code point | 1,112,064 |
+| Normalization and preparation of generated strings | 180,000 |
+| Strings from the Python tests and generated disguises, 9 configurations | 1,492,425 |
+| Numbers below 20,000, finished and mid-typing | 40,000 |
+| Russian word forms (1,532,628 forms), finished and mid-typing | 3,503,205 |
+| `american-english` and `british-english` system dictionaries | 475,038 |
+| Every typed beginning of 50,000 English and 50,000 Russian frequent words | 1,312,502 |
+| Settings files, valid, odd and broken, read and written back | 3,820 |
+| Word-list folders with the matcher on top, 250 generated folders | 380,500 |
+| Checks of personal words | 2,605 |
+| Daily counters over 300 generated histories | 10,978 |
+| Cooldown lengths | 3,148 |
+
+The settings file and the counter file written by C are byte for byte what
+Python writes for the same content.
+
+Three differences are deliberate:
+
+- A folder named like a word list (`name.txt`) is reported as "only regular
+  files are accepted"; Python says "cannot read file".
+- A whole number too large for 64 bits in `paused_until` is kept as a
+  floating-point number.
+- In a settings or counter file, an escaped NUL or a lone surrogate inside a
+  string is read as U+FFFD, and nesting deeper than 64 levels is an error.
+
+### Checks
+
+- `make check`: 313 checks, all passed, with GCC.
+- `make check-sanitize`: the same 313 checks and 200,000 rounds of damaged
+  input for every reader (UTF-8, JSON, settings, patterns, word lists) under
+  AddressSanitizer and UBSan, with leak detection: no report. The comparison
+  above was also run once with the sanitized build, without the 1.5-million
+  Russian list. An earlier run reported one zero-length copy from a null
+  pointer, which was fixed.
+- The ordinary Python checks still pass: 261 run, 213 passed, 48 skipped.
+
+### Measured
+
+| Measurement | C core | Python core |
+| --- | ---: | ---: |
+| Time per judged keystroke (typing check and finished-word check) | 2.9 µs | 28.7 µs |
+| Resident memory of a process holding only the core | 2.0 MiB | 16.5 MiB |
+
+Same 24 sample texts on both sides, one process each, no input method
+attached. The C library is about 160 KB of code and tables, 100 KB of which
+is Unicode data.
+
+### Not observed
+
+- The C core inside a running input method or window: those parts are not
+  rebuilt yet.
+- Any compiler other than GCC 15 on this machine; Clang and the GitHub runner's
+  GCC run in the workflow.
+- Windows: the file layer exists for POSIX only.
+
 ## 22 December 2026 — version 0.3.0
 
 Observed on Ubuntu 26.04.1, GNOME Shell 50.1 (Wayland), IBus 1.5.34-rc2 and

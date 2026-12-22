@@ -66,7 +66,7 @@ def _read() -> dict:
             if _day(key) and _count(value):
                 counted[key] = _count(value)
     started = data.get("started") if _day(data.get("started")) else None
-    return {"started": started, "total": max(_count(data.get("total")), sum(counted.values())),
+    return {"started": started, "total": min(MAX_COUNT, max(_count(data.get("total")), sum(counted.values()))),
             "best_clean_days": _count(data.get("best_clean_days")), "days": counted}
 
 
