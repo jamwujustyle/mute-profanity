@@ -90,3 +90,38 @@ jobs:
           architecture: x64
       - name: Verify Windows policy and interface
         run: python -m unittest discover -s tests -p "test_windows*.py" -v
+
+  # The Windows programs are cross-compiled on Ubuntu, as the download will
+  # be, and then run on Windows itself.
+  windows-c-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the MinGW-w64 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32
+      - name: Build the core and policy checks as Windows programs
+        run: make windows-checks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-checks
+          path: build/windows/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  windows-c:
+    needs: windows-c-build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-checks
+      - name: Run the core checks on Windows
+        run: |
+          .\test-core.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the key-handling policy checks on Windows
+        run: |
+          .\test-policy.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

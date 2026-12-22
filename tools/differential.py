@@ -541,6 +541,106 @@ def compare_cooldown(helper: Path, rng: random.Random, count: int) -> int:
     return compare_batch(helper, "cooldown lengths", batch)
 
 
+def compare_policy(helper: Path, rng: random.Random, rounds: int) -> int:
+    """Random key and mouse sequences through the Windows policy, in Python and in C."""
+    import types
+
+    from mute_profanity import windows
+
+    kinds = ["text", "modifier", "boundary", "backspace", "navigation", "dead", "unknown"]
+    clock = types.SimpleNamespace(wall=1000.0)
+    real_time = windows.time
+    # The Python policy reads the clock itself when rules change; give it the simulated one.
+    windows.time = types.SimpleNamespace(time=lambda: clock.wall)
+    batch = Batch()
+    words_pool = PROFANE + INNOCENT
+
+    def rules():
+        allow = rng.sample(["assembly", "fuck", "сука", "scunthorpe"], rng.randint(0, 2))
+        extra = rng.sample(["darn", "heck*", "блин", "novel*", "hello"], rng.randint(0, 2))
+        paused = rng.choice([0, 0, 0, clock.wall - 5, clock.wall + 40])
+        return config.Settings(enabled=rng.random() < 0.9, cooldown_seconds=rng.randint(3, 60),
+                               escalate=rng.random() < 0.5, instant_trigger=rng.random() < 0.7,
+                               erase_blocked=rng.random() < 0.8, filter_abbreviations=rng.random() < 0.3,
+                               filter_en=rng.random() < 0.9, filter_ru=rng.random() < 0.9,
+                               pause_minutes=rng.randint(1, 120), allow_words=allow, extra_words=extra,
+                               paused_until=paused)
+
+    def send_rules(settings) -> None:
+        document = json.dumps(asdict(settings), ensure_ascii=False)
+        batch.add("settings\t" + text_hex(document), "", "settings")
+        batch.expected[-1] = None   # the echo of the settings is compared elsewhere
+
+    def state(decision, controller) -> str:
+        return (f"{int(decision.suppress)} {decision.erase} {decision.seconds} {int(decision.pause)} "
+                f"{int(decision.reload)} {text_hex(controller.text)} {int(controller.erasable)}"
+                f"{int(controller.suspended)} {controller.local_pause_until:.3f} {controller.cooldown.until:.3f}")
+
+    try:
+        for _ in range(rounds):
+            settings = rules()
+            controller = windows.Controller(settings, core.Matcher(settings))
+            send_rules(settings)
+            batch.add("knew\t", "ok")
+            now, focus = 50.0, 1
+            for _ in range(rng.randint(5, 60)):
+                action = rng.random()
+                now += rng.choice([0.05, 0.1, 0.3, 1, 4, 20, 70, 400])
+                clock.wall += rng.choice([0.05, 0.3, 2, 30])
+                if action < 0.06:
+                    settings = rules()
+                    explicit = rng.random() < 0.5
+                    controller.update_rules(settings, core.Matcher(settings), explicit_refresh=explicit)
+                    send_rules(settings)
+                    batch.add(f"kupd\t{int(explicit)}\t{clock.wall!r}", "ok")
+                    continue
+                if action < 0.12:
+                    where = rng.choice([focus, focus, 9, None])
+                    can_erase = rng.random() < 0.8
+                    decision = controller.pointer(None if where is None else (where, where + 1, where + 2),
+                                                  can_erase=can_erase, now=now, wall_time=clock.wall)
+                    batch.add(f"ptr\t{'-' if where is None else where}\t{int(can_erase)}\t{now!r}\t{clock.wall!r}",
+                              state(decision, controller), "press")
+                    continue
+                if action < 0.17:
+                    focus = rng.choice([1, 2, 3])
+                word = rng.choice(words_pool) if rng.random() < 0.8 else random_text(rng, list("abcя1 .-") + MARKS)
+                if rng.random() < 0.15:
+                    word = word.upper()
+                keys = [("text", char) for char in word]
+                keys.append(rng.choice([("boundary", ""), ("boundary", ""), ("text", " "), ("text", "."),
+                                        ("navigation", ""), ("text", "ab"), ("text", "😀"), ("text", "\u0301")]))
+                for position in rng.sample(range(len(keys)), min(len(keys), rng.randint(0, 2))):
+                    keys.insert(position, (rng.choice(kinds[1:]), ""))
+                for kind, typed in keys:
+                    flags = dict(down=rng.random() < 0.95, shortcut=rng.random() < 0.04,
+                                 injected=rng.random() < 0.02, private=rng.random() < 0.02,
+                                 can_erase=rng.random() < 0.93, emergency=rng.random() < 0.01)
+                    where = None if rng.random() < 0.03 else focus
+                    now += rng.choice([0.03, 0.08, 0.2])
+                    event = windows.KeyEvent(text=typed, key=kind,
+                                             focus=None if where is None else (where, where + 1, where + 2), **flags)
+                    decision = controller.process(event, now=now, wall_time=clock.wall)
+                    bits = (flags["down"] | flags["shortcut"] << 1 | flags["injected"] << 2 | flags["private"] << 3
+                            | flags["can_erase"] << 4 | flags["emergency"] << 5)
+                    batch.add(f"key\t{text_hex(typed)}\t{kinds.index(kind)}\t{'-' if where is None else where}"
+                              f"\t{bits}\t{now!r}\t{clock.wall!r}", state(decision, controller), f"{kind} {typed!r}")
+    finally:
+        windows.time = real_time
+    keep = [index for index, expected in enumerate(batch.expected) if expected is not None]
+
+    def only_compared(_operation: str, answer: str) -> str:
+        return answer
+
+    got = run(helper, stdin="\n".join(batch.lines) + "\n")
+    if len(got) != len(batch.expected):
+        print(f"FAIL Windows key policy: {len(batch.expected):,} questions, {len(got):,} answers")
+        return 1
+    bad = ((f"step {index}: {batch.labels[index][1]}", batch.expected[index], got[index])
+           for index in keep if batch.expected[index] != got[index])
+    return report("Windows key policy, random key and mouse sequences", bad, len(keep))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--helper", type=Path, default=ROOT / "build" / "mute-ref")
@@ -630,6 +730,7 @@ def main() -> int:
     failures += compare_words(arguments.helper, rng, 3000)
     failures += compare_stats(arguments.helper, rng, 300)
     failures += compare_cooldown(arguments.helper, rng, 3000)
+    failures += compare_policy(arguments.helper, rng, 6000)
     print("All comparisons agree." if not failures else f"{failures} mismatches shown above.")
     return 1 if failures else 0
 

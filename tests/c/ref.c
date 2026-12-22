@@ -17,6 +17,7 @@
 #include "../../src/core/unicode.h"
 #include "../../src/core/wordlists.h"
 #include "../../src/core/words.h"
+#include "../../src/windows/controller.h"
 
 static int nibble(int c)
 {
@@ -54,6 +55,30 @@ static void print_text(const mute_text *text)
         printf("%02x", (unsigned char)bytes[index]);
     printf(" %zu\n", text->length);
     free(bytes);
+}
+
+/* "-" for no focus, or a number that stands for a window, a control and a layout. */
+static mute_focus read_focus(const char *text)
+{
+    mute_focus focus = {0};
+    if (*text != '-') {
+        focus.known = true;
+        focus.window = (uintptr_t)atol(text);
+        focus.control = focus.window + 1;
+        focus.layout = focus.window + 2;
+    }
+    return focus;
+}
+
+static void print_decision(mute_decision decision, const mute_controller *controller)
+{
+    printf("%d %d %d %d %d ", decision.suppress, decision.erase, decision.seconds, decision.pause, decision.reload);
+    char *bytes = mute_utf8_string(controller->text.data, controller->text.length);
+    for (const unsigned char *c = (const unsigned char *)bytes; *c; c++)
+        printf("%02x", *c);
+    free(bytes);
+    printf(" %d%d %.3f %.3f\n", controller->erasable, controller->suspended, controller->local_pause_until,
+           controller->cooldown.until);
 }
 
 static void print_match(const mute_match *match)
@@ -209,6 +234,8 @@ int main(int argc, char **argv)
     mute_cooldown cooldown;
     mute_cooldown_init(&cooldown);
     mute_text text = {0}, out = {0}, scratch = {0};
+    mute_controller controller;
+    mute_controller_init(&controller, &settings, matcher);
     char *line = NULL;
     size_t capacity = 0;
     while (getline(&line, &capacity, stdin) > 0) {
@@ -347,6 +374,40 @@ int main(int argc, char **argv)
             double now = atof(field(line, 3));
             int duration = mute_cooldown_hit(&cooldown, &penalty, now);
             printf("%d %.3f\n", duration, mute_cooldown_remaining(&cooldown, now + 1.5));
+            continue;
+        }
+        if (!strncmp(line, "knew\t", 5)) {
+            /* A fresh Windows policy with the current settings. */
+            mute_controller_free(&controller);
+            mute_controller_init(&controller, &settings, matcher);
+            puts("ok");
+            continue;
+        }
+        if (!strncmp(line, "kupd\t", 5)) {
+            /* kupd <explicit> <wall>: hand it the settings that were just read. */
+            mute_controller_update(&controller, &settings, matcher, argument[0] == '1', atof(field(line, 2)));
+            puts("ok");
+            continue;
+        }
+        if (!strncmp(line, "key\t", 4)) {
+            /* key <text> <kind> <focus> <flags> <now> <wall> */
+            read_text(argument, &text);
+            int flags = atoi(field(line, 4));
+            mute_key_event event = {.key = (mute_key_kind)atoi(field(line, 2)), .focus = read_focus(field(line, 3)),
+                                    .down = flags & 1, .shortcut = flags & 2, .injected = flags & 4,
+                                    .private_field = flags & 8, .can_erase = flags & 16, .emergency = flags & 32};
+            event.text_length = text.length < MUTE_KEY_TEXT_MAX ? text.length : MUTE_KEY_TEXT_MAX;
+            if (event.text_length)
+                memcpy(event.text, text.data, event.text_length * sizeof(mute_char));
+            print_decision(mute_controller_key(&controller, &event, atof(field(line, 5)), atof(field(line, 6))),
+                           &controller);
+            continue;
+        }
+        if (!strncmp(line, "ptr\t", 4)) {
+            /* ptr <focus> <can_erase> <now> <wall> */
+            print_decision(mute_controller_pointer(&controller, read_focus(argument), field(line, 2)[0] == '1',
+                                                   atof(field(line, 3)), atof(field(line, 4))),
+                           &controller);
             continue;
         }
         if (!strncmp(line, "calm\t", 5)) {

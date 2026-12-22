@@ -22,11 +22,25 @@ LINUX_HEADERS = $(wildcard src/linux/*.h)
 ENGINE_OBJECTS = $(BUILD)/linux/compose.o $(BUILD)/linux/modal.o
 CLI_OBJECTS = $(BUILD)/linux/desktop.o $(BUILD)/linux/install.o $(BUILD)/linux/modal.o
 
+# What the Windows guard does with each key: plain C, checked on every system.
+POLICY = src/windows/controller.c
+
 SANITIZE = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 
+# Windows is cross-compiled with MinGW-w64: one program that needs nothing
+# but Windows itself.
+WIN_CC ?= x86_64-w64-mingw32-gcc-win32
+WIN_BUILD ?= $(BUILD)/windows
+WIN_CFLAGS ?= -O2
+WIN_FLAGS = $(CSTD) $(WARNINGS) $(WIN_CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 -DUNICODE -D_UNICODE
+WIN_CORE_OBJECTS = $(patsubst src/core/%.c,$(WIN_BUILD)/core/%.o,$(CORE_SOURCES))
+# How to start a Windows program here: empty on Windows, a Wine command elsewhere.
+WIN_RUN ?=
+
 .PHONY: all linux stage check check-sanitize check-engine check-engine-sanitize check-linux \
-	check-linux-sanitize check-settings check-settings-sanitize compare fuzz clean
-all: $(BUILD)/mute-ref $(BUILD)/test-core $(BUILD)/fuzz
+	check-linux-sanitize check-settings check-settings-sanitize compare fuzz clean \
+	windows-checks check-windows
+all: $(BUILD)/mute-ref $(BUILD)/test-core $(BUILD)/test-policy $(BUILD)/fuzz
 
 # The Linux programs, and the probes their checks drive them through.
 linux: $(BUILD)/mute-engine $(BUILD)/engine-probe $(BUILD)/profanity $(BUILD)/mute-settings \
@@ -70,8 +84,9 @@ check-engine-sanitize:
 	$(MAKE) BUILD=$(BUILD)/sanitize CFLAGS="$(SANITIZE)" check-engine
 
 # The C checks; they write only inside a temporary folder of their own.
-check: $(BUILD)/test-core
+check: $(BUILD)/test-core $(BUILD)/test-policy
 	$(BUILD)/test-core
+	$(BUILD)/test-policy
 
 # The same checks, and damaged input for every reader, with the memory and
 # undefined-behaviour detectors.
@@ -126,14 +141,37 @@ $(BUILD)/engine-probe: tests/c/engine_probe.c src/linux/engine.c $(ENGINE_OBJECT
 $(BUILD)/libmutecore.a: $(CORE_OBJECTS)
 	$(AR) rcs $@ $^
 
-$(BUILD)/mute-ref: tests/c/ref.c $(BUILD)/libmutecore.a $(CORE_HEADERS)
-	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $< $(BUILD)/libmutecore.a -o $@
+$(BUILD)/mute-ref: tests/c/ref.c $(POLICY) src/windows/controller.h $(BUILD)/libmutecore.a $(CORE_HEADERS)
+	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $< $(POLICY) $(BUILD)/libmutecore.a -o $@
 
 $(BUILD)/test-core: tests/c/test_core.c $(BUILD)/libmutecore.a $(CORE_HEADERS)
 	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $< $(BUILD)/libmutecore.a -lm -o $@
 
+$(BUILD)/test-policy: tests/c/test_policy.c $(POLICY) src/windows/controller.h $(BUILD)/libmutecore.a $(CORE_HEADERS)
+	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $< $(POLICY) $(BUILD)/libmutecore.a -lm -o $@
+
 $(BUILD)/fuzz: tests/c/fuzz.c $(BUILD)/libmutecore.a $(CORE_HEADERS)
 	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $< $(BUILD)/libmutecore.a -lm -o $@
+
+# ---- Windows ----
+
+# The core and policy checks as Windows programs. They are built here and run
+# on Windows (or under Wine with WIN_RUN): `make check-windows WIN_RUN=wine`.
+windows-checks: $(WIN_BUILD)/test-core.exe $(WIN_BUILD)/test-policy.exe
+
+check-windows: windows-checks
+	$(WIN_RUN) $(WIN_BUILD)/test-core.exe
+	$(WIN_RUN) $(WIN_BUILD)/test-policy.exe
+
+$(WIN_BUILD)/core/%.o: src/core/%.c $(CORE_HEADERS)
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_FLAGS) -c $< -o $@
+
+$(WIN_BUILD)/test-core.exe: tests/c/test_core.c $(WIN_CORE_OBJECTS) $(CORE_HEADERS)
+	$(WIN_CC) $(WIN_FLAGS) $< $(WIN_CORE_OBJECTS) -static -lm -o $@
+
+$(WIN_BUILD)/test-policy.exe: tests/c/test_policy.c $(POLICY) src/windows/controller.h $(WIN_CORE_OBJECTS) $(CORE_HEADERS)
+	$(WIN_CC) $(WIN_FLAGS) $< $(POLICY) $(WIN_CORE_OBJECTS) -static -lm -o $@
 
 clean:
 	rm -rf $(BUILD)

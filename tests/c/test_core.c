@@ -9,8 +9,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include "../../src/core/config.h"
 #include "../../src/core/detector.h"
@@ -47,6 +52,35 @@ static int checks, failures;
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
 
 static char scratch_root[256];
+
+#ifdef _WIN32
+/* The few POSIX calls these checks use, for Windows. */
+static int setenv(const char *name, const char *value, int overwrite)
+{
+    (void)overwrite;
+    return _putenv_s(name, value);
+}
+
+static int unsetenv(const char *name) { return _putenv_s(name, ""); }
+
+/* Windows lets only some accounts create links; the checks that need one are skipped for the others. */
+static bool make_link(const char *target, const char *link)
+{
+    wchar_t *wide_target = mute_wide(target), *wide_link = mute_wide(link);
+    bool made = CreateSymbolicLinkW(wide_link, wide_target, 0x2 /* allowed without elevation in developer mode */) != 0
+                || CreateSymbolicLinkW(wide_link, wide_target, 0) != 0;
+    /* Believe only a link that is there: an emulated Windows can report success and create nothing. */
+    DWORD attributes = GetFileAttributesW(wide_link);
+    made = made && attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    free(wide_target);
+    free(wide_link);
+    return made;
+}
+#else
+static bool make_link(const char *target, const char *link) { return symlink(target, link) == 0; }
+#endif
+
+static int skipped_links;
 
 static mute_text decoded;
 
@@ -434,9 +468,11 @@ static void test_settings(void)
 
     /* The file is private to the user and no temporary file is left behind. */
     char *directory = mute_config_dir(), *path = mute_config_path();
+#ifndef _WIN32
     struct stat info;
     CHECK(!stat(path, &info) && (info.st_mode & 0077) == 0);
     CHECK(!stat(directory, &info) && (info.st_mode & 0077) == 0);
+#endif
     char **names;
     size_t count;
     CHECK(mute_directory_list(directory, &names, &count) && count == 1 && !strcmp(names[0], "config.json"));
@@ -648,15 +684,18 @@ static void test_wordlists(void)
     write_file(directory, "notes.md", "ignored\n");
     write_file(directory, "bad.txt", "ok\n\xFF\xFE\n");
     char *target = mute_path_join(directory, "notes.md"), *link = mute_path_join(directory, "link.txt");
-    CHECK(symlink(target, link) == 0);
+    bool linked = make_link(target, link);
     free(target);
     free(link);
 
-    CHECK(mute_wordlists_reload(lists) == 4);
+    CHECK(mute_wordlists_reload(lists) == (linked ? 4 : 3));
     CHECK(!strcmp(mute_wordlists_error(lists, 0), "bad.txt: file is not valid UTF-8."));
     CHECK(!strcmp(mute_wordlists_error(lists, 1), "es.txt:6: use one word per line; phrases are not supported."));
     CHECK(!strcmp(mute_wordlists_error(lists, 2), "es.txt:7: stem must contain at least 3 characters."));
-    CHECK(!strcmp(mute_wordlists_error(lists, 3), "link.txt: symbolic links are skipped."));
+    if (linked)
+        CHECK(!strcmp(mute_wordlists_error(lists, 3), "link.txt: symbolic links are skipped."));
+    else
+        skipped_links++;
     CHECK(mute_wordlists_entry_count(lists) == 4);   /* "mierda" counts once: the first file to list it wins */
 
     size_t length;
@@ -699,11 +738,15 @@ static void test_files(void)
     CHECK(mute_file_read(path, 2, true, &data, &length) == MUTE_FILE_TOO_LARGE);
     CHECK(mute_file_read(directory, 100, true, &data, &length) == MUTE_FILE_NOT_REGULAR);
     char *link = mute_path_join(directory, "sample-link.json");
-    CHECK(symlink(path, link) == 0);
-    CHECK(mute_file_read(link, 100, false, &data, &length) == MUTE_FILE_SYMLINK);
-    CHECK(mute_file_read(link, 100, true, &data, &length) == MUTE_FILE_OK);
-    free(data);
-    CHECK(mute_file_remove(link) && mute_file_remove(path) && !mute_file_exists(path) && mute_file_remove(path));
+    if (make_link(path, link)) {
+        CHECK(mute_file_read(link, 100, false, &data, &length) == MUTE_FILE_SYMLINK);
+        CHECK(mute_file_read(link, 100, true, &data, &length) == MUTE_FILE_OK && length == 3);
+        free(data);
+        CHECK(mute_file_remove(link));
+    } else {
+        skipped_links++;
+    }
+    CHECK(mute_file_remove(path) && !mute_file_exists(path) && mute_file_remove(path));
     free(link);
     free(path);
     free(directory);
@@ -711,12 +754,27 @@ static void test_files(void)
 
 static void isolate(void)
 {
+#ifdef _WIN32
+    char base[160];
+    DWORD size = GetTempPathA(sizeof(base), base);
+    if (!size || size >= sizeof(base)) {
+        fprintf(stderr, "no temporary folder\n");
+        exit(2);
+    }
+    snprintf(scratch_root, sizeof(scratch_root), "%smute-test-%lu-%lu", base, (unsigned long)GetCurrentProcessId(),
+             (unsigned long)GetTickCount());
+    if (_mkdir(scratch_root)) {
+        perror("mkdir");
+        exit(2);
+    }
+#else
     const char *base = getenv("TMPDIR");
     snprintf(scratch_root, sizeof(scratch_root), "%s/mute-test-XXXXXX", base && *base ? base : "/tmp");
     if (!mkdtemp(scratch_root)) {
         perror("mkdtemp");
         exit(2);
     }
+#endif
     setenv("XDG_CONFIG_HOME", scratch_root, 1);
     setenv("HOME", scratch_root, 1);
     char *directory = mute_config_dir();
@@ -737,7 +795,7 @@ static void remove_tree(void)
     char path[512];
     for (size_t index = 0; index < COUNT(names); index++) {
         snprintf(path, sizeof(path), "%s/%s", scratch_root, names[index]);
-        unlink(path);
+        remove(path);
     }
     snprintf(path, sizeof(path), "%s/mute-profanity/wordlists", scratch_root);
     rmdir(path);
@@ -764,6 +822,11 @@ int main(void)
     test_texts();
     remove_tree();
     mute_text_free(&decoded);
+#ifndef _WIN32
+    CHECK(skipped_links == 0);
+#endif
+    if (skipped_links)
+        printf("%d group(s) of symbolic-link checks skipped: this account may not create links\n", skipped_links);
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }
