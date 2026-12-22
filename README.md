@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/cooldown.png" width="92%" alt="The cooldown screen: Watch your language. Profanity blocked. Take a breath and rephrase. Try again in 6 seconds. Emergency pause: Ctrl+Shift+F12.">
+  <img src="docs/images/cooldown.png" width="100%" alt="The cooldown screen: Watch your language. Profanity blocked. Take a breath and rephrase. Try again in 6 seconds. Emergency pause: Ctrl+Shift+F12.">
 </p>
 
 Mute is a small guard for your own typing on Windows and Ubuntu GNOME. When you
@@ -148,7 +148,7 @@ without another match, the next penalty returns to its base duration.
 
 ## Settings
 
-<img src="docs/images/settings.png" align="right" width="40%" alt="The settings window on Ubuntu GNOME: a status line, then switches for the filter, immediate reaction, erasing the blocked word, the pause after a swear word, longer pauses on repeats, the warning sound, Russian and English profanity and abbreviations. Everything is at its default.">
+<img src="docs/images/settings.png" align="right" width="44%" alt="The settings window on Ubuntu GNOME: a status line, then switches for the filter, immediate reaction, erasing the blocked word, the pause after a swear word, longer pauses on repeats, the warning sound, Russian and English profanity and abbreviations. Everything is at its default.">
 
 Open **Тише / Mute** from the applications menu, or run `profanity settings`.
 Settings can stay closed: the input guard runs separately. The window follows
