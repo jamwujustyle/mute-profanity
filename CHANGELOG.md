@@ -35,6 +35,14 @@ little it takes to run them.
 - The total in the progress counters could read above its limit of one
   billion when a counter file was edited by hand.
 
+### Not yet verified
+
+- The C programs pass their checks in private IBus and GTK sessions on Ubuntu
+  24.04 and 26.04 and in a private GNOME Shell 50, but they have not yet been
+  used in a real desktop session. If something misbehaves, Ctrl+Shift+F12
+  pauses the filter, and `profanity off` or `profanity uninstall` puts the
+  ordinary input sources back.
+
 ### For contributors
 
 - `src/core` holds the rules, typing logic, settings, counters, word lists and
