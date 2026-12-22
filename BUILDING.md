@@ -68,12 +68,53 @@ GNOME's whole-desktop cooldown companion requires one new login after initial
 staging.
 No administrator rights are required for the per-user application installation.
 
+## The C core
+
+The app is being rebuilt in C so that it stays small in memory. The first
+part is `src/core`: the detection rules, the typing logic, settings, counters
+and word lists as a library with no dependencies beyond a C11 compiler and
+libc. The installed app still runs on Python until the engines and windows
+around the core are rebuilt too.
+
+```bash
+make                  # build/libmutecore.a and the check programs
+make check            # the C checks (tests/c/test_core.c)
+make check-sanitize   # the same, plus damaged input for every reader,
+                      # under AddressSanitizer and UBSan
+make compare          # every answer against the Python implementation
+```
+
+The C core must behave exactly like the Python modules it was ported from.
+`make compare` (`tools/differential.py`) asks both the same questions and
+fails on any difference: the rule patterns, the Unicode properties and
+normalization of every code point, word lists and generated disguises under
+several configurations, settings files, word-list folders, the counters and
+cooldown lengths. Pass your own lists with
+`python3 tools/differential.py --words FILE[:ENCODING]`, and add `--prefixes`
+to check every typed beginning of every word.
+
+While both implementations exist, change a rule or an exception in both:
+`mute_profanity/detector.py` and `src/core/detector.c`,
+`mute_profanity/innocent.py` and `src/core/innocent.h`. The comparison fails
+until they agree.
+
+Text is handled with tables generated from Python's own Unicode database, so
+the comparison needs a Python with the same Unicode version (16.0, Python
+3.14). `tools/gen-unicode.py` rewrites `src/core/unicode_data.h`; run it only
+to move to a newer Unicode version.
+
+The checks write only inside temporary folders of their own and stop if the
+settings folder would resolve anywhere else.
+
 ## Verification
 
 Normal unittest discovery runs portable policy, configuration, dictionary,
 installer and packaging checks. Every pull request and every push to `master`
 runs it on Ubuntu, and the Windows checks on Windows, through
-`.github/workflows/tests.yml`. Platform integration checks opt in separately:
+`.github/workflows/tests.yml`. The same workflow builds the C core with GCC
+and Clang, runs its checks plain and under the memory detectors, and compares
+it with the Python implementation. Platform integration checks opt in
+separately:
 
 ```bash
 python3 -m unittest discover -s tests -v

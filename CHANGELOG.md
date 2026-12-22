@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Nothing changes yet for an installed copy: these are the first steps of
+rebuilding the app in C so that it uses far less memory.
+
+- The detection rules, typing logic, settings, counters and word lists now
+  exist as a small C library, `src/core`, checked against the Python
+  implementation answer by answer. See "The C core" in
+  [BUILDING.md](BUILDING.md).
+- Fixed: the total in the progress counters could read above its limit of one
+  billion when a counter file was edited by hand.
+
 ## 0.3.0 — 22 December 2026
 
 ### Fixed
