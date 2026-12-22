@@ -34,12 +34,17 @@ WIN_BUILD ?= $(BUILD)/windows
 WIN_CFLAGS ?= -O2
 WIN_FLAGS = $(CSTD) $(WARNINGS) $(WIN_CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 -DUNICODE -D_UNICODE
 WIN_CORE_OBJECTS = $(patsubst src/core/%.c,$(WIN_BUILD)/core/%.o,$(CORE_SOURCES))
+WIN_WINDRES ?= x86_64-w64-mingw32-windres
+WIN_STRIP ?= x86_64-w64-mingw32-strip
+WIN_SOURCES = $(wildcard src/windows/*.c)
+WIN_HEADERS = $(wildcard src/windows/*.h)
+WIN_LIBS = -lcomctl32 -lshell32 -lole32 -luuid -ladvapi32 -lgdi32 -luser32 -lkernel32
 # How to start a Windows program here: empty on Windows, a Wine command elsewhere.
 WIN_RUN ?=
 
 .PHONY: all linux stage check check-sanitize check-engine check-engine-sanitize check-linux \
 	check-linux-sanitize check-settings check-settings-sanitize compare fuzz clean \
-	windows-checks check-windows
+	windows windows-checks check-windows
 all: $(BUILD)/mute-ref $(BUILD)/test-core $(BUILD)/test-policy $(BUILD)/fuzz
 
 # The Linux programs, and the probes their checks drive them through.
@@ -157,11 +162,24 @@ $(BUILD)/fuzz: tests/c/fuzz.c $(BUILD)/libmutecore.a $(CORE_HEADERS)
 
 # The core and policy checks as Windows programs. They are built here and run
 # on Windows (or under Wine with WIN_RUN): `make check-windows WIN_RUN=wine`.
-windows-checks: $(WIN_BUILD)/test-core.exe $(WIN_BUILD)/test-policy.exe
+windows-checks: $(WIN_BUILD)/test-core.exe $(WIN_BUILD)/test-policy.exe $(WIN_BUILD)/mute-probe.exe
 
 check-windows: windows-checks
 	$(WIN_RUN) $(WIN_BUILD)/test-core.exe
 	$(WIN_RUN) $(WIN_BUILD)/test-policy.exe
+
+# Mute.exe: the guard, the settings window and the terminal command in one file.
+windows: $(WIN_BUILD)/Mute.exe
+
+$(WIN_BUILD)/resources.o: src/windows/mute.rc src/windows/mute.manifest assets/mute.ico src/core/version.h
+	@mkdir -p $(dir $@)
+	$(WIN_WINDRES) --preprocessor=$(WIN_CC) --preprocessor-arg=-E --preprocessor-arg=-xc \
+		--preprocessor-arg=-DRC_INVOKED -I src/windows -O coff $< -o $@
+
+$(WIN_BUILD)/Mute.exe: $(WIN_SOURCES) $(WIN_HEADERS) $(WIN_CORE_OBJECTS) $(WIN_BUILD)/resources.o $(CORE_HEADERS)
+	$(WIN_CC) $(WIN_FLAGS) -municode -mwindows $(WIN_SOURCES) $(WIN_CORE_OBJECTS) $(WIN_BUILD)/resources.o \
+		-static $(WIN_LIBS) -lm -o $@
+	$(WIN_STRIP) $@
 
 $(WIN_BUILD)/core/%.o: src/core/%.c $(CORE_HEADERS)
 	@mkdir -p $(dir $@)
@@ -172,6 +190,11 @@ $(WIN_BUILD)/test-core.exe: tests/c/test_core.c $(WIN_CORE_OBJECTS) $(CORE_HEADE
 
 $(WIN_BUILD)/test-policy.exe: tests/c/test_policy.c $(POLICY) src/windows/controller.h $(WIN_CORE_OBJECTS) $(CORE_HEADERS)
 	$(WIN_CC) $(WIN_FLAGS) $< $(POLICY) $(WIN_CORE_OBJECTS) -static -lm -o $@
+
+# Types and clicks at the real Mute.exe on a Windows desktop; see the file.
+$(WIN_BUILD)/mute-probe.exe: tests/c/windows_probe.c $(WIN_HEADERS) $(WIN_CORE_OBJECTS) $(CORE_HEADERS)
+	$(WIN_CC) $(WIN_FLAGS) -municode -mconsole $< $(WIN_CORE_OBJECTS) -static -lcomctl32 -ladvapi32 -lgdi32 -luser32 \
+		-lm -o $@
 
 clean:
 	rm -rf $(BUILD)
