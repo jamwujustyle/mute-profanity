@@ -45,7 +45,7 @@ def component_xml(entry: Path, icon: Path) -> str:
         engine = ET.SubElement(engines, "engine")
         for key, value in {
             "name": f"mute-{language}", "longname": title,
-            "description": "Локальная проверка слов; Ctrl+Shift+F12 — пауза на 5 минут",
+            "description": "Локальная проверка слов; Ctrl+Shift+F12 — пауза",
             "language": language, "license": "MIT", "author": "Mute contributors",
             "icon": str(icon), "layout": layout, "symbol": symbol,
         }.items():

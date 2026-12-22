@@ -151,7 +151,7 @@ def enable():
     _update_sources(enable=True)
     modal_ready = request_enable()
     print("Russian and English now use Mute. Their order and other keyboard layouts were preserved.")
-    print("Super+Space switches languages. Ctrl+Shift+F12 pauses the filter for five minutes.")
+    print("Super+Space switches languages. Ctrl+Shift+F12 pauses the filter.")
     if not modal_ready:
         print("Full desktop cooldown: sign out and back in once to load the GNOME extension.")
     return 0
@@ -215,6 +215,8 @@ def doctor():
     import importlib.util
     from . import config
     from .wordlists import WordLists
+    from . import __version__
+    print(f"Mute {__version__}")
     print(f"Session: {os.environ.get('XDG_SESSION_TYPE', 'unknown')}")
     print(f"Desktop: {os.environ.get('XDG_CURRENT_DESKTOP', 'unknown')}")
     for key in ("component", "dropin", "desktop"):

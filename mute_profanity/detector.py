@@ -47,6 +47,7 @@ MAX_SCAN_CHARS = 1024
 MAX_TOKEN_CHARS = 128
 MAX_JOIN_PIECES = 6
 MIN_LEET_LETTERS = 3
+MIN_STEM_CHARS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,8 +275,21 @@ _MASK_RU = re.compile(r"(?:бл[я*#•][дт*#•]?ь?|б[*#•]{3}ь|п[и*#�
 _JOIN_SEPARATORS = frozenset(" ._-*·•/\\~\t")
 
 
+def stem_of(word: str) -> str | None:
+    """The beginning named by a blocked word written as ``darn*``, else None.
+
+    Such an entry blocks every word that starts with those letters.  Fewer
+    than three letters would catch too much, so that is not a stem.
+    """
+    word = word.strip()
+    if not word.endswith("*"):
+        return None
+    stem = word[:-1]
+    return stem if len(stem) >= MIN_STEM_CHARS and "*" not in stem else None
+
+
 class Detector:
-    """Offline filter with editable whole-word additions and exceptions."""
+    """Offline filter with editable additions (whole words or ``stem*``) and exceptions."""
 
     def __init__(
         self,
@@ -291,17 +305,20 @@ class Detector:
         self.filter_abbreviations = bool(filter_abbreviations)
         self._allow: set[str] = set()
         self._extra: dict[str, Match] = {}
+        self._stems: dict[str, Match] = {}
         for word in allow_words:
             prepared = _prepare(word)
             if prepared and len(prepared) <= MAX_TOKEN_CHARS:
                 self._allow.update(self._configured_keys(prepared))
         for word in extra_words:
-            prepared = _prepare(word)
+            stem = stem_of(word)
+            prepared = _prepare(word if stem is None else stem)
             if prepared and len(prepared) <= MAX_TOKEN_CHARS:
                 language = "ru" if _CYRILLIC.search(prepared) else "en"
                 match = Match(language, "custom", "custom")
                 for key in self._configured_keys(prepared):
-                    self._extra[key] = match
+                    (self._extra if stem is None else self._stems)[key] = match
+        self._stem_lengths = sorted({len(key) for key in self._stems})
 
     @staticmethod
     def _configured_keys(word: str) -> set[str]:
@@ -312,6 +329,15 @@ class Detector:
             keys.update(_keys(word, True))
         return keys
 
+    def _stem(self, key: str) -> Match | None:
+        for length in self._stem_lengths:
+            if length > len(key):
+                break
+            match = self._stems.get(key[:length])
+            if match:
+                return match
+        return None
+
     def _word(self, word: str) -> Match | None:
         if not word or len(word) > MAX_TOKEN_CHARS:
             return None
@@ -320,7 +346,7 @@ class Detector:
         if self._allow.intersection((en, ru, phonetic)):
             return None
         for key in (en, ru, phonetic):
-            custom = self._extra.get(key)
+            custom = self._extra.get(key) or self._stem(key)
             if custom and ((custom.language == "en" and self.filter_en) or (custom.language == "ru" and self.filter_ru)):
                 return custom
         if not leet:

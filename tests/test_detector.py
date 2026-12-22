@@ -1,6 +1,6 @@
 import unittest
 
-from mute_profanity.detector import Detector, Match, MAX_SCAN_CHARS, _DEFAULT, detect
+from mute_profanity.detector import Detector, Match, MAX_SCAN_CHARS, _DEFAULT, detect, stem_of
 
 
 def _typed_trigger(word):
@@ -242,6 +242,43 @@ class DetectorTests(unittest.TestCase):
         self.assertIsNone(detect("f" + "\u200b" * 100_000 + "uck"))
         self.assertIsNone(detect(""))
         self.assertRaises(TypeError, detect, None)
+
+
+class BlockedStemTests(unittest.TestCase):
+    def test_blocked_word_with_asterisk_covers_every_word_that_starts_with_it(self):
+        detector = Detector(extra_words=["darn*", "\u0431\u043b\u0438\u043d*", "heck"])
+        for text in ("darn", "DARNED", "darnit", "d4rned", "oh darnit.", "\u0431\u043b\u0438\u043d",
+                     "\u0431\u043b\u0438\u043d\u0447\u0438\u043a", "heck"):
+            with self.subTest(text=text):
+                self.assertEqual(detector.detect(text).category, "custom")
+        for text in ("dar", "darling", "undarned", "hecker", "\u0431\u043b\u0438", "darn*"[:3]):
+            with self.subTest(text=text):
+                self.assertIsNone(detector.detect(text))
+
+    def test_stem_is_settled_while_typing_and_a_whole_word_waits(self):
+        detector = Detector(extra_words=["darn*", "heck"])
+        self.assertIsNone(detector.typing("dar"))
+        self.assertIsNotNone(detector.typing("darn"))
+        self.assertIsNotNone(detector.typing("darne"))
+        self.assertIsNone(detector.typing("heck"))
+        self.assertIsNotNone(detector.typing("heck "))
+
+    def test_short_or_misplaced_asterisk_is_not_a_stem(self):
+        self.assertEqual(stem_of("darn*"), "darn")
+        self.assertEqual(stem_of(" Darn* "), "Darn")
+        for word in ("da*", "*", "darn", "da*rn*", "*darn"):
+            with self.subTest(word=word):
+                self.assertIsNone(stem_of(word))
+        detector = Detector(extra_words=["da*", "*"])
+        for text in ("da", "dab", "day", "x"):
+            with self.subTest(text=text):
+                self.assertIsNone(detector.detect(text))
+
+    def test_allowed_word_still_wins_over_a_stem_and_language_switch_applies(self):
+        detector = Detector(extra_words=["darn*"], allow_words=["darning"])
+        self.assertIsNone(detector.detect("darning"))
+        self.assertIsNotNone(detector.detect("darned"))
+        self.assertIsNone(Detector(extra_words=["darn*"], filter_en=False).detect("darned"))
 
 
 if __name__ == "__main__":

@@ -135,5 +135,8 @@ def start(today: datetime.date | None = None) -> None:
                 "best_clean_days": 0, "days": {}})
 
 
-def reset() -> None:
+def reset(restart: bool = False) -> None:
+    """Delete the counters; with ``restart``, begin counting again from today."""
     stats_path().unlink(missing_ok=True)
+    if restart:
+        start()

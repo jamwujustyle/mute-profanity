@@ -76,6 +76,19 @@ class Matcher:
         return len(text)
 
 
+@dataclass(frozen=True)
+class Verdict:
+    """What the rules do with a piece of text, for the testers in Settings and the terminal."""
+
+    match: object = None
+    immediate: bool = False
+
+
+def judge(matcher: Matcher, settings: Settings, text: str) -> Verdict:
+    match = matcher.detect(text)
+    return Verdict(match, bool(match and settings.instant_trigger and matcher.typing(text)))
+
+
 class Cooldown:
     """One shared penalty across English/Russian engines, reset after 5 minutes."""
     def __init__(self):

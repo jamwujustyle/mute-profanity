@@ -1,7 +1,8 @@
-"""Actual GNOME 46 runtime checks; use only tools/test-gnome.sh.
+"""Actual GNOME Shell runtime checks; use only tools/test-gnome.sh.
 
-No keyboard/mouse events are injected. The nested Shell runs on a disposable
-Xvfb display, private session bus, temporary XDG directories and memory settings.
+No keyboard/mouse events are injected. The private Shell (nested on a
+disposable Xvfb display through GNOME 48, headless from GNOME 49) uses a
+private session bus, temporary XDG directories and memory settings.
 """
 
 import os
@@ -12,6 +13,24 @@ import unittest
 
 
 _RUN = os.environ.get("MUTE_GNOME_RUNTIME") == "1"
+
+
+def shell_command(options: str | None = None) -> list[str]:
+    """A private Shell for the installed GNOME: nested through 48, headless from 49."""
+    if options is None:
+        options = subprocess.run(["gnome-shell", "--help-all"], capture_output=True, text=True,
+                                 timeout=10).stdout
+    command = ["gnome-shell", "--wayland", "--no-x11", "--mode=user",
+               "--wayland-display=mute-runtime-test"]
+    if "--nested" in options:
+        command.insert(1, "--nested")
+    else:
+        # GNOME 49 removed the nested backend. A headless Shell with one
+        # virtual monitor needs no display at all and claims no real seat.
+        command[1:1] = ["--headless", "--virtual-monitor", "1280x720"]
+    if "--sm-disable" in options:
+        command.append("--sm-disable")
+    return command
 
 
 @unittest.skipUnless(_RUN, "Run tools/test-gnome.sh for isolated GNOME modal checks")
@@ -31,10 +50,8 @@ class GnomeRuntimeTests(unittest.TestCase):
         self.assertEqual(os.environ.get("DBUS_SYSTEM_BUS_ADDRESS"), os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
         log_path = root / "shell.log"
         with log_path.open("w+") as log:
-            shell = subprocess.Popen([
-                "gnome-shell", "--nested", "--wayland", "--no-x11", "--sm-disable",
-                "--mode=user", "--wayland-display=mute-runtime-test",
-            ], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+            shell = subprocess.Popen(shell_command(), stdin=subprocess.DEVNULL, stdout=log,
+                                     stderr=subprocess.STDOUT)
             try:
                 connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
                 bus_name = "org.gnome.Shell"
@@ -112,9 +129,13 @@ class GnomeRuntimeTests(unittest.TestCase):
                 allocation_deadline = time.monotonic() + 0.75
                 while True:
                     exists, grabbed, width, height, stage_width, stage_height = call("Probe", response="(bbuuuu)")
-                    if width and height:
+                    # Before its first layout pass the actor reports the size
+                    # of its card. Wait for the stage-bound allocation itself.
+                    if width and (width, height) == (stage_width, stage_height):
                         break
-                    self.assertLess(time.monotonic(), allocation_deadline, "Modal actor was not allocated")
+                    if time.monotonic() >= allocation_deadline:
+                        self.assertTrue(width and height, "Modal actor was not allocated")
+                        break
                     time.sleep(0.05)
                 self.assertTrue(exists)
                 self.assertTrue(grabbed, "ModalDialog did not retain its keyboard/pointer grab")
@@ -135,7 +156,10 @@ class GnomeRuntimeTests(unittest.TestCase):
                 for failure in ("Mute cooldown cleanup failed", "Mute cooldown was closed after a dialog error",
                                 "JS ERROR: Extension mute-profanity@local", "Error: Mute"):
                     self.assertNotIn(failure, output)
-                print("Private GNOME 46: Show acquired full-stage modal; expiry released/destroyed it; Hide/re-grab passed.")
+                version = subprocess.run(["gnome-shell", "--version"], capture_output=True, text=True,
+                                         timeout=10).stdout.strip()
+                print(f"Private {version}: Show acquired full-stage modal; expiry released/destroyed it; "
+                      "Hide/re-grab passed.")
                 print("Overview search: bypass hint set without masking; actual disable restored original hints; re-enable passed.")
             except Exception as error:
                 log.flush()

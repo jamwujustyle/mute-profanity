@@ -124,7 +124,8 @@ class Controller:
         never forwarded; ``trailing`` forwarded characters follow it.
         """
         erase = 0
-        if self.erasable and event.can_erase and not event.shortcut and self.focus == event.focus:
+        if (settings.erase_blocked and self.erasable and event.can_erase and not event.shortcut
+                and self.focus == event.focus):
             erase = max(0, self._rules[1].offending_length(judged) - withheld) + trailing
         seconds = self.cooldown.hit(settings, now)
         self.reset()
@@ -240,6 +241,12 @@ class _Worker:
     def _run(self):
         previous = None
         lists = WordLists(config.wordlist_dir())
+        if self.controller.settings.track_stats:
+            try:
+                # A clean run is measured from the day the guard first ran.
+                stats.start()
+            except OSError:
+                pass
         while True:
             kind = self.messages.get()
             try:

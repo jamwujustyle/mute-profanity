@@ -174,6 +174,20 @@ class WindowsPolicyTests(unittest.TestCase):
                 self.assertEqual("k", self.controller.text)
                 self.assertEqual(0, self.controller.cooldown.until)
 
+    def test_erase_setting_off_blocks_without_deleting(self):
+        self.controller = Controller(Settings(escalate=False, erase_blocked=False))
+        self.type("fuc")
+        decision = self.key("k")
+        self.assertEqual((decision.suppress, decision.erase, decision.seconds), (True, 0, 8))
+        self.controller = Controller(Settings(escalate=False, erase_blocked=False, instant_trigger=False))
+        self.type("ass")
+        decision = self.key(key="boundary")
+        self.assertEqual((decision.suppress, decision.erase), (True, 0))
+        self.controller = Controller(Settings(escalate=False, erase_blocked=False))
+        self.type("ass")
+        decision = self.controller.pointer(self.focus, now=10, wall_time=100)
+        self.assertEqual((decision.suppress, decision.erase), (True, 0))
+
     def test_unknown_focus_and_uncertain_translation_never_delete(self):
         self.type("fuc")
         decision = self.key("k", can_erase=False)
