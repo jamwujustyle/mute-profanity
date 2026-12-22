@@ -26,6 +26,31 @@ uses official Python and verifies the release checksum before executing the
 installer. Wine smoke tests can catch import/ABI/startup issues, but native
 Windows behavior still needs verification on real Windows hardware.
 
+## Publishing a release
+
+Pushing a version tag publishes a release:
+
+1. Set `__version__` in `mute_profanity/__init__.py`.
+2. Describe the version under a `## <version>` heading in `CHANGELOG.md`.
+3. Merge, then tag that commit and push the tag: `git tag v0.3.0 && git push origin v0.3.0`.
+
+The **Publish a release** workflow first checks that the tag matches the code
+version and that the changelog has that section, so a mistyped tag publishes
+nothing. It then runs the build workflow and attaches `Mute-Linux.zip`,
+`Mute-Windows-x64.zip`, `install.sh` and `SHA256SUMS` to a GitHub release whose
+notes are the install instructions and the changelog section
+(`tools/release-notes.py v0.3.0` prints them).
+
+The build workflow's Linux job runs the ordinary checks with the system Python
+and then rehearses `install.sh` against the fresh package in an empty home
+folder with no session bus, before anything is uploaded.
+
+`install.sh` is the script behind the one-line install. It downloads
+`SHA256SUMS` and `Mute-Linux.zip` from a release, refuses a download that does
+not match its checksum, and runs `run.py install` from the unpacked copy. It
+accepts only HTTPS from GitHub unless `MUTE_DOWNLOAD_BASE` names another
+source, which is how the tests and the workflow point it at a local server.
+
 ## Linux source package
 
 ```bash

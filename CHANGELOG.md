@@ -50,6 +50,10 @@
   system language, with a switch. The word check, now also on Windows, says
   whether a word is blocked at once or when it ends, and by which rule.
 - `tools/audit.py` lists the ordinary words and numbers the rules would block.
+- **Downloads and a one-line installer.** Each release now carries
+  `Mute-Linux.zip`, `Mute-Windows-x64.zip`, their checksums and `install.sh`,
+  which downloads, verifies and installs the Linux version for the current
+  user without sudo and leaves the filter off until it is turned on.
 
 ### Changed
 

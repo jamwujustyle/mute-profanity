@@ -4,7 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       include_linux:
-        description: Also package the Linux source download
+        description: Also check and package the Linux source download
+        required: false
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      include_linux:
+        description: Also check and package the Linux source download
         required: false
         type: boolean
         default: true
@@ -39,11 +46,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
+      - name: Install the system libraries the app and its checks use
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-ibus-1.0 ibus gjs
+      - name: Run the ordinary checks with the system Python
+        run: /usr/bin/python3 -m unittest discover -s tests
       - name: Package Linux source
-        run: python tools/package-linux.py
+        run: /usr/bin/python3 tools/package-linux.py
+      - name: Install the package into an empty home folder
+        run: |
+          # The installer as a user runs it, against this build instead of a
+          # published release, with no session bus and a throwaway home.
+          served="$RUNNER_TEMP/served/latest/download"
+          mkdir -p "$served" "$RUNNER_TEMP/home"
+          cp release/Mute-Linux.zip "$served/"
+          (cd "$served" && sha256sum Mute-Linux.zip > SHA256SUMS)
+          /usr/bin/python3 -m http.server 8731 --bind 127.0.0.1 --directory "$RUNNER_TEMP/served" >/dev/null 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          sleep 1
+          env -i HOME="$RUNNER_TEMP/home" PATH="$PATH" XDG_CURRENT_DESKTOP=GNOME \
+            XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/no-bus" \
+            MUTE_DOWNLOAD_BASE=http://127.0.0.1:8731 sh install.sh
+          test -f "$RUNNER_TEMP/home/.local/share/mute-profanity/run.py"
+          test -x "$RUNNER_TEMP/home/.local/bin/profanity"
+          env -i HOME="$RUNNER_TEMP/home" PATH="$PATH" "$RUNNER_TEMP/home/.local/bin/profanity" check assume
+          env -i HOME="$RUNNER_TEMP/home" PATH="$PATH" "$RUNNER_TEMP/home/.local/bin/profanity" --version
       - uses: actions/upload-artifact@v4
         with:
           name: Mute-Linux
