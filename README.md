@@ -19,6 +19,38 @@ unless you set another length. OS emergency controls remain available. After
 five minutes without another match, the next penalty returns to its base
 duration.
 
+## Install
+
+You do not need this repository to use the app. Each
+[release](https://github.com/jamwujustyle/mute-profanity/releases/latest) has
+the downloads, and installing copies the app into your own profile.
+
+**Ubuntu GNOME**, one line, no sudo:
+
+```bash
+wget -qO- https://github.com/jamwujustyle/mute-profanity/releases/latest/download/install.sh | sh
+```
+
+It downloads the latest release, checks it against the published checksum and
+installs it for your user in `~/.local/share/mute-profanity`. Filtering stays
+**off** until you run `profanity on` or press Start in Settings. Run the same
+line again to update; `profanity uninstall` removes the app and keeps your
+settings and dictionaries.
+
+| To | Run |
+| --- | --- |
+| install and turn the filter on at once | `wget -qO- …/install.sh \| sh -s -- --enable` |
+| install one particular release | `wget -qO- …/install.sh \| sh -s -- --version v0.3.0` |
+| download and verify without installing | `wget -qO- …/install.sh \| sh -s -- --dry-run` |
+
+If the system libraries are missing, the installer names them and stops:
+`sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ibus-1.0 ibus`.
+
+**Windows 10/11, 64-bit:** download `Mute-Windows-x64.zip` from the same
+release page, extract it and open **Mute.exe**.
+
+The sections below describe each platform in detail.
+
 ## Windows 10/11, 64-bit
 
 Use the portable `Mute-Windows-x64.zip` build, extract it, and open **Mute.exe**.
@@ -41,7 +73,9 @@ below and the build/verification notes.
 
 ## Ubuntu GNOME (GNOME 46 to 50)
 
-Extract the Linux source ZIP and run **install-linux.sh**, or from this folder:
+The one-line installer above is the usual way. To install by hand, extract
+`Mute-Linux.zip` and run **install-linux.sh**, which installs and turns the
+filter on, or from this folder:
 
 ```bash
 /usr/bin/python3 run.py install
