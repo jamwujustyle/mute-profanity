@@ -3,8 +3,8 @@
 #ifndef MUTE_VERSION_H
 #define MUTE_VERSION_H
 
-#define MUTE_VERSION "0.5.0"
+#define MUTE_VERSION "0.6.0"
 /* The same version as four numbers, for the details of the Windows program. */
-#define MUTE_VERSION_NUMBERS 0,5,0,0
+#define MUTE_VERSION_NUMBERS 0,6,0,0
 
 #endif
