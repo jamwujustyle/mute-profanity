@@ -4,6 +4,17 @@
 
 ### Changed
 
+- **Linux: a cooldown page worth looking at.** The plain green screen is
+  replaced by a ring that empties as the seconds run out, with the swear word
+  flying apart into `#@$%&!` when the page appears. The line under the title
+  changes with every reaction, and the page shows your counters: reactions
+  today, in the last seven days, and your clean-day record. Quick repeats are
+  labelled "Strike 2", "Strike 3", and the ring turns from amber to red. The
+  page scales with the monitor, looks the same in GNOME's own lock and in the
+  fallback window, and stays still when animations are switched off in the
+  system settings. The page receives numbers only, never typed text. A Shell
+  that still holds the previous extension shows the old dialog until the next
+  sign-in.
 - **Linux: nothing skips the cooldown any more.** Ctrl+Shift+F12 no longer
   dismisses it or pauses the filter, on the cooldown screen or anywhere else.
   A way out that is one key away took the point out of the wait. The cooldown

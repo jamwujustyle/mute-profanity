@@ -344,6 +344,7 @@ class SettingsWindow(unittest.TestCase):
         self.assertEqual(state["popup_title"], "Watch your language.")
         self.assertEqual(state["popup_countdown"], "Try again in 1 second.")
         self.assertFalse(state["popup_decorated"])
+        self.assertTrue(state["popup_animated"])
         screenshot = os.environ.get("MUTE_GTK_SCREENSHOT")
         if screenshot:
             time.sleep(0.15)
@@ -352,6 +353,63 @@ class SettingsWindow(unittest.TestCase):
             self.assertGreater(Path(picture).stat().st_size, 1000)
         state = self.wait_for(lambda state: state["popup_closed"], "automatic cooldown dismissal")
         self.assertFalse(state["popup_grabbed"])
+
+    def test_cooldown_shows_the_counters_and_the_strike(self):
+        today = date.today()
+        self.stats.start(today - timedelta(days=9))
+        self.stats.record(today - timedelta(days=3))
+        self.stats.record(today)
+        state = self.probe("popup", 16, 2)
+        # Today, the last seven days, and the longest clean run.
+        self.assertEqual(state["popup_tally"], [1, 2, 6])
+        self.assertEqual(state["popup_strike"], "STRIKE 2  ·  LONGER WAIT")
+        self.assertEqual(state["popup_line"], self.lines()[2 % len(self.lines())])
+        self.assertEqual(state["popup_countdown"], "Try again in 16 seconds.")
+
+    def test_cooldown_line_changes_with_every_reaction(self):
+        today = date.today()
+        self.stats.start(today)
+        seen = []
+        for _ in range(len(self.lines())):
+            self.stats.record(today)
+            seen.append(self.probe("popup", 0.05)["popup_line"])
+            self.wait_for(lambda state: state["popup_closed"], "the cooldown to end")
+        self.assertEqual(sorted(seen), sorted(self.lines()))
+
+    def test_first_strike_has_no_label_and_no_counters_when_counting_is_off(self):
+        from dataclasses import replace
+
+        self.stats.start(date.today())
+        self.stats.record(date.today())
+        self.config.save(replace(self.config.load(), track_stats=False))
+        state = self.probe("popup", 8)
+        self.assertEqual(state["popup_strike"], "")
+        self.assertNotIn("popup_tally", state)
+        self.assertIn(state["popup_line"], self.lines())
+        self.config.save(replace(self.config.load(), enabled=False))
+        self.wait_for(lambda state: state["popup_closed"], "the cooldown to end with the filter")
+        self.config.save(replace(self.config.load(), enabled=True))
+        # A repeat that is no longer than the base wait is a strike without the note.
+        self.assertEqual(self.probe("popup", 8, 3)["popup_strike"], "STRIKE 3")
+
+    def test_cooldown_without_animations_still_counts_down_and_closes(self):
+        folder = Path(self.folder) / "gtk-3.0"
+        folder.mkdir()
+        (folder / "settings.ini").write_text("[Settings]\ngtk-enable-animations=0\n", encoding="utf-8")
+        still = self.start()
+        state = still("popup", 0.5)
+        self.assertFalse(state["popup_animated"])
+        self.assertEqual(state["popup_countdown"], "Try again in 1 second.")
+        deadline = time.monotonic() + 5
+        while not still("state")["popup_closed"]:
+            self.assertLess(time.monotonic(), deadline, "the still cooldown did not close")
+            time.sleep(0.01)
+
+    def lines(self) -> list[str]:
+        """The lines of the cooldown page, from the program's own table."""
+        source = (Path(__file__).resolve().parent.parent / "src/linux/settings.c").read_text(encoding="utf-8")
+        table = source.split("static const char *const COOLDOWN_LINES[] = {", 1)[1].split("};", 1)[0]
+        return [json.loads(line.strip().rstrip(",")) for line in table.splitlines() if line.strip().startswith('"')]
 
     def test_cooldown_counts_whole_seconds_and_is_capped(self):
         self.assertEqual(self.probe("popup", 500)["popup_countdown"], "Try again in 60 seconds.")

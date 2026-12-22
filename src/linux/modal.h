@@ -11,8 +11,19 @@
 #define MUTE_MODAL_INTERFACE "org.gnome.Shell.Extensions.MuteProfanity"
 enum { MUTE_MODAL_TIMEOUT_MS = 400 };
 
-/* Show the Shell's own modal; false tells the caller to use its fallback. */
-bool mute_modal_show(double seconds);
+/* What the cooldown page shows besides its countdown. Numbers only: no
+   typed text ever leaves the input method. */
+typedef struct {
+    unsigned strikes;        /* 1, or more in a run of quick repeats */
+    unsigned base_seconds;   /* the cooldown before any lengthening */
+    bool counted;            /* whether the counters below are kept */
+    unsigned long today, week, best_clean_days, total;
+} mute_modal_details;
+
+/* Show the Shell's own modal; false tells the caller to use its fallback.
+   `details` may be NULL. An extension from before the details still shows
+   the cooldown, without them. */
+bool mute_modal_show(double seconds, const mute_modal_details *details);
 /* Release a modal that is showing, when the filter is paused or switched off. */
 bool mute_modal_hide(void);
 /* Whether the Shell has loaded the extension. Read-only. */

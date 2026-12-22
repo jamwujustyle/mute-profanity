@@ -111,6 +111,12 @@ static void describe(mute_buffer *out)
         if (!popup->closed) {
             put_text(out, "popup_title", gtk_window_get_title(GTK_WINDOW(popup->surfaces[0])));
             put_text(out, "popup_countdown", gtk_label_get_text(GTK_LABEL(popup->countdowns[0])));
+            put_text(out, "popup_line", gtk_label_get_text(GTK_LABEL(popup->line)));
+            put_text(out, "popup_strike", popup->strike ? gtk_label_get_text(GTK_LABEL(popup->strike)) : "");
+            if (popup->tallied)
+                mute_buffer_format(out, "\"popup_tally\": [%ld, %ld, %ld], ", popup->tally[0], popup->tally[1],
+                                   popup->tally[2]);
+            put_flag(out, "popup_animated", popup->animated);
             put_flag(out, "popup_decorated", gtk_window_get_decorated(GTK_WINDOW(popup->surfaces[0])));
         }
     }
@@ -213,8 +219,8 @@ static gboolean run_command(gchar **fields, guint count)
     } else if (!strcmp(command, "activation") && count > 1) {
         g_strfreev(fake_command);
         fake_command = g_strdupv(fields + 1);
-    } else if (!strcmp(command, "popup") && count == 2) {
-        popup = show_intervention(g_ascii_strtod(fields[1], NULL));
+    } else if (!strcmp(command, "popup") && (count == 2 || count == 3)) {
+        popup = show_intervention(g_ascii_strtod(fields[1], NULL), count == 3 ? atoi(fields[2]) : 1);
     } else if (!strcmp(command, "popup-key") && count == 3 && popup && !popup->closed) {
         GdkEventKey event;
         memset(&event, 0, sizeof(event));
