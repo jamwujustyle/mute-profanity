@@ -1,5 +1,81 @@
 # Verification
 
+## 22 December 2026 — Windows: the app in C, and its download (unreleased)
+
+`Mute.exe` is now a C program: the background filter, the settings window and
+the command line in one file. The download holds it in place of the Python
+build, the Python Windows app is removed, and Ctrl+Shift+F12 no longer pauses
+the filter on Windows. Built and checked on Ubuntu 26.04.1 (x86-64) with
+MinGW-w64, under Wine 10.0 in a private prefix on a private virtual display,
+and on GitHub's `windows-latest` machine. Nothing was installed or switched on
+in the desktop session, and no Windows PC was used.
+
+### On Windows itself (GitHub Actions, `windows-latest`)
+
+- The build workflow, run by hand on the branch: `Mute.exe` (352,256 bytes)
+  was cross-compiled and packed on Ubuntu 24.04 into `Mute-Windows-x64.zip`
+  (206,768 bytes), the download was unpacked on Windows, and against that
+  file the probe passed **193 checks, none failed**. Both Linux downloads
+  built and passed in the same run.
+- What the probe does there with the real program and real hooks: ordinary
+  words and numbers pass; a swear word loses its last key and its typed
+  letters; keys and mouse presses are withheld during the cooldown; a word
+  that could still become an ordinary one is judged when it ends, at a
+  boundary key or a mouse press; a password field is left alone; with erasing
+  off the word is blocked and stays; Ctrl+Shift+F12 changes nothing, during a
+  cooldown or outside one; `pause` ends a running cooldown and `resume` ends
+  the pause; Russian is typed on a Russian keyboard layout; keys sent by a
+  program are not judged in ordinary use. In the settings window: every
+  control exists and lies inside the window, a change of display scaling
+  rebuilds it and keeps what was typed, saving and its refusals, the word
+  check, pause and resume, Start (which installs for the account and sets the
+  start at sign-in), Mute's own window being exempt, Stop, a second copy, the
+  Russian interface, and install, on, off and uninstall from the command line.
+- Measured in that run: the filter held 2,020 KB of its own memory (7,700 KB
+  counting shared system libraries) and used 0.0 ms of processor time in three
+  idle seconds; the settings window held 2,620 KB of its own.
+- `test-core.exe`: 562 checks, and `test-policy.exe`: 116 checks, none failed.
+- The first run on Windows, of an earlier state, failed 2 of 181 checks, both
+  in the scaling test. One was the probe: Windows copies the rectangle of a
+  scaling message from the sending program. The other was real: at 150 % the
+  settings window asked for more height than a 1920x1080 screen has. It now
+  lays itself out smaller on such a screen; on the runner's 1024x720 of free
+  screen it took 548x653.
+
+### Locally
+
+- `make check`: 565 core checks and 116 policy checks, none failed; again
+  under AddressSanitizer and UBSan with 20,000 rounds of damaged input.
+- `make compare`: every comparison agrees, among them 1,294,218 steps of
+  random key and mouse sequences through the key policy in C and in Python.
+- `python3 -m unittest discover -s tests`: 238 run, all passed; 107 need a
+  display or a private session and are covered by the Linux runners.
+- The probe under Wine, on a 1280x1024, a 1600x1200 and a 1024x768 screen:
+  188, 187 and 188 checks, none failed (where the screen has room for the
+  window at 150 %, the scaling test has one check fewer). Wine has no Russian
+  layout and does not report a program's own memory, so those parts are
+  skipped there.
+- `tools/package-windows.py` on the real program and on a console program, a
+  Linux program and synthetic programs for other processors or with foreign
+  libraries: packed the first, refused the others.
+
+### Looked at
+
+- The settings window, all four tabs in English and two in Russian, the same
+  on an 800x600 screen where it has to shrink, and the cooldown screen, as
+  pictures from the private Wine display.
+
+### Not checked
+
+- A physical Windows PC. The probe sends its keys and the filter is told to
+  treat them as typed, so the path from a real keyboard is not exercised.
+- Real applications (browsers, chat programs, editors), applications running
+  as administrator, several monitors, a monitor that really changes its
+  scaling, Windows 10 (the runner is Windows Server), and an update over an
+  installed Python build. The update uses the same folder, start entry and
+  shortcut names, which was read in the code and not run.
+- How the text looks with Windows' own fonts: the pictures are from Wine.
+
 ## 22 December 2026 — releases publish themselves on every merge (unreleased)
 
 The **Publish a release** workflow now also runs after the **Tests** workflow

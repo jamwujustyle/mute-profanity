@@ -1,5 +1,65 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Windows: the app is one small program now.** `Mute.exe` is about 350 KB
+  in a 210 KB download, in place of a 13.5 MB download that carried its own
+  Python. It opens at once, with nothing to unpack first. While it waits for
+  keys the filter holds about 2 MiB of its own memory and uses no measurable
+  processor time. It needs nothing but Windows 10 or 11. Settings, word
+  lists and counters stay where they were, and updating works as before: stop
+  filtering, open the new download, click **Start in background**.
+- **Windows: one file is the filter, the settings window and the command
+  line.** `Mute.exe status`, `on`, `off`, `pause [MINUTES]`, `resume`,
+  `check WORD`, `allow WORD`, `block WORD`, `forget WORD`, `words`, `stats`,
+  `doctor` and `uninstall` work in a terminal and answer as `profanity` does on
+  Linux; `Mute.exe --help` lists them.
+- **Windows: a native settings window** in four tabs, in English and Russian.
+  It opens in the middle of the screen and always fits it: on a screen too
+  small for the window at its display scaling (1920x1080 at 150 % is one),
+  the controls are laid out smaller instead of the Save button being cut off.
+- **Windows: words typed into Mute's own settings window are not judged.**
+  The two personal lists and the word check can be used while the filter
+  runs; before, typing a blocked word there set the filter off.
+- **Windows: nothing skips the cooldown any more.** Ctrl+Shift+F12 no longer
+  dismisses it or pauses the filter, as on Linux since 0.5.0. The cooldown
+  ends by itself, after 60 seconds at most. To pause the filter, use the
+  Pause button in the settings window or `Mute.exe pause`. The cooldown
+  screen is drawn by the filter itself and no longer names a way out.
+
+### Removed
+
+- The Python Windows app, `run.py` and `start-windows.cmd`. Nothing of the app
+  is Python any more. From a clone, `make windows` builds `Mute.exe` on Linux.
+
+### Not yet verified
+
+- Everyday use on a physical Windows PC. Before a release the download is
+  unpacked on a Windows machine at GitHub and a probe types and clicks at the
+  real program there, but it sends its keys: a real keyboard, real
+  applications such as browsers, applications running as administrator and
+  several monitors have not been tried.
+
+### For contributors
+
+- `src/windows` holds the Windows program: `controller.c` (the key policy,
+  free of any Windows interface), `guard.c` (the hooks and the worker thread),
+  `overlay.c` (the cooldown screen), `settings.c`, `setup.c` and `main.c`.
+  It is cross-compiled with MinGW-w64 (`make windows`) and linked statically.
+- `tools/package-windows.py` packs the download and first reads the program's
+  headers: it refuses a file that is not a 64-bit windowed Windows program or
+  that loads a library Windows does not have by itself.
+- `tests/c/windows_probe.c` drives the real `Mute.exe` on a desktop. The
+  **Tests** workflow runs it on `windows-latest` for every pull request, and
+  the build workflow runs it against the unpacked download before a release.
+  It also measures the filter's memory and idle processor time and fails if
+  either grows.
+- `mute_profanity/policy.py` is the reference for the key policy; `make
+  compare` feeds it and `controller.c` the same keys, mouse presses and clock.
+  The rest of the Python Windows code and its tests are gone.
+
 ## 0.5.0 — 22 December 2026
 
 ### Changed

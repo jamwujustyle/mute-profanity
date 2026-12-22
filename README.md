@@ -365,7 +365,7 @@ that runs only while it is open, so the part that stays in the background
 never loads GTK.
 
 On Windows the whole app is one `Mute.exe` of about 350 KB, in a download of
-about 210 KB; until 0.5.0 it was a 13.5 MB download that carried its own
+about 210 KB; before 0.6.0 it was a 13.5 MB download that carried its own
 Python. Measured on a Windows machine at GitHub before the release: the filter
 holds about 2 MiB of its own memory while it waits, under 8 MiB counting the
 system libraries it shares, and it used no measurable processor time in three
