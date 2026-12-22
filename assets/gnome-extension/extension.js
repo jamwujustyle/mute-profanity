@@ -140,7 +140,7 @@ export default class MuteProfanityExtension extends Extension {
         const config = JSON.parse(new TextDecoder().decode(bytes));
         if (typeof config.entry_path !== 'string' || !GLib.path_is_absolute(config.entry_path) ||
             !Gio.File.new_for_path(config.entry_path).query_exists(null))
-            throw new Error('Mute requires an installed Python entry point');
+            throw new Error('Mute requires its installed command');
         this._entryPath = config.entry_path;
         try {
             this._markSearchEntry();
@@ -219,7 +219,9 @@ export default class MuteProfanityExtension extends Extension {
         this.Hide();
         try {
             // Pass argv directly: installation paths are never shell code.
-            const process = Gio.Subprocess.new(['/usr/bin/python3', entry, 'pause'],
+            // Installations up to 0.3 name a Python script; later ones the program itself.
+            const command = entry.endsWith('.py') ? ['/usr/bin/python3', entry, 'pause'] : [entry, 'pause'];
+            const process = Gio.Subprocess.new(command,
                 Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
             process.wait_async(null, (source, result) => {
                 try {

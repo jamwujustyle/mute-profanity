@@ -60,3 +60,71 @@ bool mute_modal_available(void)
     g_variant_unref(result);
     return found;
 }
+
+/* The Shell's settings, or NULL where there is no GNOME Shell: asking for a
+   missing schema would abort the program. */
+static GSettings *shell_settings(void)
+{
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    GSettingsSchema *schema = source ? g_settings_schema_source_lookup(source, "org.gnome.shell", TRUE) : NULL;
+    if (!schema)
+        return NULL;
+    g_settings_schema_unref(schema);
+    return g_settings_new("org.gnome.shell");
+}
+
+/* Write the list under `key` with the extension present or absent. */
+static void list_extension(GSettings *settings, const char *key, bool present)
+{
+    gchar **current = g_settings_get_strv(settings, key);
+    GPtrArray *updated = g_ptr_array_new();
+    bool found = false;
+    for (gchar **item = current; *item; item++) {
+        bool ours = !strcmp(*item, MUTE_MODAL_UUID);
+        found = found || ours;
+        if (!ours || present)
+            g_ptr_array_add(updated, *item);
+    }
+    if (present && !found)
+        g_ptr_array_add(updated, (gpointer)MUTE_MODAL_UUID);
+    g_ptr_array_add(updated, NULL);
+    if (found != present)
+        g_settings_set_strv(settings, key, (const gchar *const *)updated->pdata);
+    g_ptr_array_free(updated, TRUE);
+    g_strfreev(current);
+}
+
+bool mute_modal_request_enable(void)
+{
+    GSettings *settings = shell_settings();
+    if (!settings)
+        return false;
+    list_extension(settings, "enabled-extensions", true);
+    list_extension(settings, "disabled-extensions", false);
+    g_object_unref(settings);
+    g_settings_sync();
+    /* This works when the Shell already knows the extension; a newly staged
+       one stays pending until a new session. Unsafe Shell evaluation is never used. */
+    GDBusConnection *connection = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (connection) {
+        GVariant *result = g_dbus_connection_call_sync(connection, MUTE_MODAL_BUS_NAME, "/org/gnome/Shell",
+                                                       "org.gnome.Shell.Extensions", "EnableExtension",
+                                                       g_variant_new("(s)", MUTE_MODAL_UUID), G_VARIANT_TYPE("(b)"),
+                                                       G_DBUS_CALL_FLAGS_NO_AUTO_START, MUTE_MODAL_TIMEOUT_MS, NULL, NULL);
+        if (result)
+            g_variant_unref(result);
+        g_object_unref(connection);
+    }
+    return mute_modal_available();
+}
+
+void mute_modal_disable(void)
+{
+    mute_modal_hide();
+    GSettings *settings = shell_settings();
+    if (!settings)
+        return;
+    list_extension(settings, "enabled-extensions", false);
+    g_object_unref(settings);
+    g_settings_sync();
+}

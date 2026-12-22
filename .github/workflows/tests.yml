@@ -46,23 +46,35 @@ jobs:
       - name: Compare every answer of the C core with the Python implementation
         run: make compare PYTHON=python
 
-  c-engine:
+  c-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install IBus, its development files and the libraries the checks drive it with
+      - name: Install IBus and GTK, their development files and what the checks drive them with
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libibus-1.0-dev libglib2.0-dev pkg-config \
-            ibus dbus-daemon python3-gi gir1.2-ibus-1.0
-      - name: Build the input-method engine
+          sudo apt-get install -y --no-install-recommends libibus-1.0-dev libgtk-3-dev libglib2.0-dev pkg-config \
+            ibus dbus-daemon python3-gi gir1.2-ibus-1.0 gsettings-desktop-schemas libglib2.0-bin xvfb xauth
+      - name: Build the engine, the command and the settings window
         run: make linux
+      - name: Confirm the interface texts are exactly what the generator writes
+        run: |
+          /usr/bin/python3 tools/gen-texts.py
+          git diff --exit-code -- src/core/texts_data.h
       - name: Check the Python engine in a private IBus session
         run: tools/test-ibus.sh
       - name: Run the same checks against the C engine
         run: make check-engine
       - name: Repeat them with the C engine under the memory detectors
         run: make check-engine-sanitize
+      - name: Check the settings and cooldown windows in a private display
+        run: make check-settings
+      - name: Repeat them under the memory detectors
+        run: make check-settings-sanitize
+      - name: Install, switch on, type through and remove the app in private folders
+        run: make check-linux
+      - name: Repeat that under the memory detectors
+        run: make check-linux-sanitize
 
   windows:
     runs-on: windows-latest

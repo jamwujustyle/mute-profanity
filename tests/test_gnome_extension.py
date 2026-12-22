@@ -146,6 +146,23 @@ equal(extension._searchEntryText, null, 'disable after error entry cleanup');
 equal(calls.unexports, 1, 'transport must still be unexported');
 ''')
 
+    @unittest.skipUnless(shutil.which("gjs"), "GJS runtime is not installed")
+    def test_emergency_pause_runs_the_installed_command_without_a_shell(self):
+        self._run_search_entry_case('''
+const spawned = [];
+Gio.SubprocessFlags = {STDOUT_SILENCE: 1, STDERR_SILENCE: 2};
+Gio.Subprocess = {new(argv) { spawned.push(argv.join('|')); return {wait_async() {}}; }};
+const extension = new MuteProfanityExtension();
+extension.enable();
+extension._entryPath = "/opt/an app's folder/bin/profanity";
+extension._emergencyPause();
+equal(spawned[0], "/opt/an app's folder/bin/profanity|pause", 'the program is run directly');
+extension._entryPath = '/test/run.py';
+extension._emergencyPause();
+equal(spawned[1], '/usr/bin/python3|/test/run.py|pause', 'a script from an older installation');
+extension.disable();
+''')
+
     def test_extension_metadata_and_dbus_contract_match_client(self):
         metadata = json.loads((ASSETS / "metadata.json").read_text())
         self.assertEqual(metadata["uuid"], gnome_modal.UUID)

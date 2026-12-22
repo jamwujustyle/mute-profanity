@@ -12,23 +12,58 @@ PKG_CONFIG ?= pkg-config
 IBUS_CFLAGS ?= $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags ibus-1.0 gio-2.0 2>/dev/null))
 IBUS_LIBS ?= $(shell $(PKG_CONFIG) --libs ibus-1.0 gio-2.0 2>/dev/null)
 
+GTK_CFLAGS ?= $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags gtk+-3.0 ibus-1.0 2>/dev/null))
+GTK_LIBS ?= $(shell $(PKG_CONFIG) --libs gtk+-3.0 ibus-1.0 2>/dev/null)
+
 CORE_SOURCES = $(wildcard src/core/*.c)
 CORE_OBJECTS = $(patsubst src/core/%.c,$(BUILD)/core/%.o,$(CORE_SOURCES))
 CORE_HEADERS = $(wildcard src/core/*.h)
 LINUX_HEADERS = $(wildcard src/linux/*.h)
 ENGINE_OBJECTS = $(BUILD)/linux/compose.o $(BUILD)/linux/modal.o
+CLI_OBJECTS = $(BUILD)/linux/desktop.o $(BUILD)/linux/install.o $(BUILD)/linux/modal.o
 
 SANITIZE = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 
-.PHONY: all linux check check-sanitize check-engine check-engine-sanitize compare fuzz clean
+.PHONY: all linux stage check check-sanitize check-engine check-engine-sanitize check-linux \
+	check-linux-sanitize check-settings check-settings-sanitize compare fuzz clean
 all: $(BUILD)/mute-ref $(BUILD)/test-core $(BUILD)/fuzz
 
 # The Linux programs: the input-method engine, and the same engine with a
 # window into its state for tools/test-ibus.sh.
-linux: $(BUILD)/mute-engine $(BUILD)/engine-probe
+linux: $(BUILD)/mute-engine $(BUILD)/engine-probe $(BUILD)/profanity $(BUILD)/mute-settings \
+	$(BUILD)/settings-probe $(BUILD)/modal-probe
 
 # The C engine inside a private IBus session: private buses and temporary
 # folders only, never the desktop's own input method.
+# The app as it is delivered: this folder installs itself with bin/profanity install.
+STAGE ?= $(BUILD)/stage
+STRIP ?= strip
+PROGRAMS = profanity mute-engine mute-settings
+
+stage: $(addprefix $(BUILD)/,$(PROGRAMS))
+	rm -rf -- "$(STAGE)/bin" "$(STAGE)/assets"
+	mkdir -p "$(STAGE)/bin" "$(STAGE)/assets/gnome-extension"
+	cp $(addprefix $(BUILD)/,$(PROGRAMS)) "$(STAGE)/bin/"
+	$(STRIP) $(addprefix "$(STAGE)/bin/",$(PROGRAMS))
+	cp assets/mute-profanity.svg "$(STAGE)/assets/"
+	cp assets/gnome-extension/metadata.json assets/gnome-extension/extension.js "$(STAGE)/assets/gnome-extension/"
+	cp README.md LICENSE "$(STAGE)/"
+
+# Install, switch on, type through and remove the staged app in private folders.
+check-linux: stage
+	MUTE_STAGE="$(STAGE)" tools/test-linux.sh
+
+check-linux-sanitize:
+	$(MAKE) BUILD=$(BUILD)/sanitize CFLAGS="$(SANITIZE)" STRIP=true check-linux
+
+# The settings and cooldown windows, in a private virtual display.
+check-settings: $(BUILD)/settings-probe
+	MUTE_SETTINGS_PROBE=$(BUILD)/settings-probe tools/test-ui.sh
+
+# GTK and its libraries keep memory until the process ends: only the errors count here.
+check-settings-sanitize:
+	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD=$(BUILD)/sanitize CFLAGS="$(SANITIZE)" check-settings
+
 check-engine: $(BUILD)/engine-probe
 	MUTE_ENGINE_PROBE=$(BUILD)/engine-probe tools/test-ibus.sh
 
@@ -63,6 +98,22 @@ $(BUILD)/linux/%.o: src/linux/%.c $(CORE_HEADERS) $(LINUX_HEADERS)
 $(BUILD)/mute-engine: src/linux/engine.c $(ENGINE_OBJECTS) $(BUILD)/libmutecore.a $(CORE_HEADERS) $(LINUX_HEADERS)
 	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $(IBUS_CFLAGS) $< $(ENGINE_OBJECTS) $(BUILD)/libmutecore.a \
 		$(IBUS_LIBS) -lm -ldl $(LDFLAGS) -o $@
+
+$(BUILD)/profanity: src/linux/cli.c $(CLI_OBJECTS) $(BUILD)/libmutecore.a $(CORE_HEADERS) $(LINUX_HEADERS)
+	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $(IBUS_CFLAGS) $< $(CLI_OBJECTS) $(BUILD)/libmutecore.a \
+		$(IBUS_LIBS) -lm $(LDFLAGS) -o $@
+
+$(BUILD)/mute-settings: src/linux/settings.c $(CLI_OBJECTS) $(BUILD)/libmutecore.a $(CORE_HEADERS) $(LINUX_HEADERS)
+	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $(GTK_CFLAGS) $< $(CLI_OBJECTS) $(BUILD)/libmutecore.a \
+		$(GTK_LIBS) -lm $(LDFLAGS) -o $@
+
+$(BUILD)/settings-probe: tests/c/settings_probe.c src/linux/settings.c $(CLI_OBJECTS) $(BUILD)/libmutecore.a \
+		$(CORE_HEADERS) $(LINUX_HEADERS)
+	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $(GTK_CFLAGS) $< $(CLI_OBJECTS) $(BUILD)/libmutecore.a \
+		$(GTK_LIBS) -lm $(LDFLAGS) -o $@
+
+$(BUILD)/modal-probe: tests/c/modal_probe.c $(BUILD)/linux/modal.o $(LINUX_HEADERS)
+	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $(IBUS_CFLAGS) $< $(BUILD)/linux/modal.o $(IBUS_LIBS) -lm $(LDFLAGS) -o $@
 
 $(BUILD)/engine-probe: tests/c/engine_probe.c src/linux/engine.c $(ENGINE_OBJECTS) $(BUILD)/libmutecore.a \
 		$(CORE_HEADERS) $(LINUX_HEADERS)

@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 # Exercise the Shell modal only on private D-Bus/Xvfb/XDG surfaces.
+#
+# To check the C client of the cooldown as well, build it with `make linux`
+# and name its probe:
+#     MUTE_MODAL_PROBE=build/modal-probe tools/test-gnome.sh
 set -euo pipefail
 
 task_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ -n "${MUTE_MODAL_PROBE:-}" ]]; then
+    MUTE_MODAL_PROBE=$(realpath -- "$MUTE_MODAL_PROBE")
+    if [[ ! -x "$MUTE_MODAL_PROBE" ]]; then
+        printf 'The cooldown probe %s is missing; run `make linux` first.\n' "$MUTE_MODAL_PROBE" >&2
+        exit 1
+    fi
+    export MUTE_MODAL_PROBE
+fi
 for dependency in dbus-run-session xvfb-run gnome-shell glib-compile-schemas timeout /usr/bin/python3; do
     if ! command -v "$dependency" >/dev/null 2>&1; then
         printf 'Missing system dependency: %s\n' "$dependency" >&2

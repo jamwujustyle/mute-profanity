@@ -19,6 +19,7 @@
 #include "../../src/core/matcher.h"
 #include "../../src/core/rx.h"
 #include "../../src/core/stats.h"
+#include "../../src/core/texts.h"
 #include "../../src/core/unicode.h"
 #include "../../src/core/wordlists.h"
 #include "../../src/core/words.h"
@@ -522,6 +523,95 @@ static void test_stats(void)
     free(path);
 }
 
+static void test_texts(void)
+{
+    /* Every text exists in both languages, under a name of its own. */
+    for (int key = 0; key < MUTE_T_COUNT; key++) {
+        const char *name = mute_text_key_name((mute_text_key)key);
+        CHECK_TEXT(name, mute_tr(MUTE_LANGUAGE_EN, key)[0] && mute_tr(MUTE_LANGUAGE_RU, key)[0]);
+        CHECK_TEXT(name, mute_text_key_named(name) == (mute_text_key)key);
+    }
+    CHECK(mute_text_key_named("no_such_text") == MUTE_T_COUNT);
+    CHECK(!strcmp(mute_tr(MUTE_LANGUAGE_EN, MUTE_T_SAVED), "Settings saved."));
+    CHECK(!strcmp(mute_tr(MUTE_LANGUAGE_RU, MUTE_T_SAVED), "Настройки сохранены."));
+
+    char *text = mute_tr_format(MUTE_LANGUAGE_EN, MUTE_T_PAUSE_BUTTON, "minutes", "12", NULL);
+    CHECK_TEXT(text, !strcmp(text, "Pause 12 min"));
+    free(text);
+    text = mute_tr_format(MUTE_LANGUAGE_RU, MUTE_T_PAUSED, "minutes", "12", NULL);
+    CHECK_TEXT(text, !strcmp(text, "Пауза включена на 12 мин."));
+    free(text);
+    text = mute_tr_format(MUTE_LANGUAGE_EN, MUTE_T_STATS_COUNTS, "total", "3", "today", "1", "week", "2", NULL);
+    CHECK_TEXT(text, !strcmp(text, "Today: 1 · Last 7 days: 2 · Total: 3"));
+    free(text);
+    /* A value is text, never a pattern: braces in it stay as they are. */
+    text = mute_tr_format(MUTE_LANGUAGE_EN, MUTE_T_SAVE_FAILED, "error", "{minutes} {error} %s", NULL);
+    CHECK_TEXT(text, !strcmp(text, "Could not save: {minutes} {error} %s"));
+    free(text);
+    /* A place without a value is left visible instead of being dropped. */
+    text = mute_tr_format(MUTE_LANGUAGE_EN, MUTE_T_PAUSE_BUTTON, NULL);
+    CHECK_TEXT(text, !strcmp(text, "Pause {minutes} min"));
+    free(text);
+
+    CHECK(mute_language_resolve("ru") == MUTE_LANGUAGE_RU && mute_language_resolve("en") == MUTE_LANGUAGE_EN);
+    static const struct {
+        const char *all, *messages, *language, *lang;
+        mute_language expected;
+    } systems[] = {
+        {"ru_RU.UTF-8", NULL, NULL, "en_US.UTF-8", MUTE_LANGUAGE_RU},
+        {"en_US.UTF-8", "ru_RU.UTF-8", NULL, "ru_RU.UTF-8", MUTE_LANGUAGE_EN},
+        {NULL, "ru_RU.UTF-8", NULL, "en_US.UTF-8", MUTE_LANGUAGE_RU},
+        {NULL, NULL, "ru:en", "en_US.UTF-8", MUTE_LANGUAGE_RU},
+        {NULL, NULL, NULL, "ru_KZ.UTF-8", MUTE_LANGUAGE_RU},
+        {NULL, NULL, NULL, "kk_KZ.UTF-8", MUTE_LANGUAGE_EN},
+        {"C", NULL, NULL, "ru_RU.UTF-8", MUTE_LANGUAGE_RU},
+        {"POSIX", "C", "", "C.UTF-8", MUTE_LANGUAGE_EN},
+        {NULL, NULL, NULL, NULL, MUTE_LANGUAGE_EN},
+    };
+    static const char *const variables[] = {"LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"};
+    for (size_t index = 0; index < COUNT(systems); index++) {
+        const char *const values[] = {systems[index].all, systems[index].messages, systems[index].language,
+                                      systems[index].lang};
+        for (size_t variable = 0; variable < COUNT(variables); variable++) {
+            if (values[variable])
+                setenv(variables[variable], values[variable], 1);
+            else
+                unsetenv(variables[variable]);
+        }
+        CHECK_TEXT(systems[index].lang ? systems[index].lang : "(none)", mute_system_language() == systems[index].expected);
+        CHECK(mute_language_resolve("auto") == systems[index].expected && mute_language_resolve("") == systems[index].expected);
+    }
+    for (size_t variable = 0; variable < COUNT(variables); variable++)
+        unsetenv(variables[variable]);
+
+    CHECK(mute_tr_word_issue(MUTE_WORD_SPACES) == MUTE_T_WORD_SPACES && mute_tr_word_issue(MUTE_WORD_TOO_MANY) == MUTE_T_WORD_TOO_MANY);
+    CHECK(mute_tr_word_issue(MUTE_WORD_ALLOW_STAR) == MUTE_T_WORD_ALLOW_STAR && mute_tr_word_issue(MUTE_WORD_STEM) == MUTE_T_WORD_STEM);
+    CHECK(mute_tr_word_issue(MUTE_WORD_TOO_LONG) == MUTE_T_WORD_TOO_LONG && mute_tr_word_issue(MUTE_WORD_NO_LETTERS) == MUTE_T_WORD_NO_LETTERS);
+
+    static const char *const extra[] = {"zorglub"};
+    mute_detector_options options = {.filter_en = true, .filter_ru = true, .filter_abbreviations = true,
+                                     .extra_words = extra, .extra_count = 1};
+    mute_detector *detector = mute_detector_new(&options);
+    static const struct {
+        const char *word, *english, *russian;
+    } rules[] = {{"fuck", "English profanity", "английская брань"},
+                 {"\xd0\xb1\xd0\xbb\xd1\x8f\xd0\xb4\xd1\x8c", "Russian profanity", "русская брань"},
+                 {"wtf", "English abbreviation", "английское сокращение"},
+                 {"zorglub", "your blocked words", "мои запрещённые слова"}};
+    for (size_t index = 0; index < COUNT(rules); index++) {
+        const mute_match *match = detect(detector, rules[index].word);
+        CHECK_TEXT(rules[index].english, match != NULL);
+        if (!match)
+            continue;
+        char *english = mute_tr_rule(MUTE_LANGUAGE_EN, match), *russian = mute_tr_rule(MUTE_LANGUAGE_RU, match);
+        CHECK_TEXT(english, !strcmp(english, rules[index].english));
+        CHECK_TEXT(russian, !strcmp(russian, rules[index].russian));
+        free(english);
+        free(russian);
+    }
+    mute_detector_free(detector);
+}
+
 static void test_words(void)
 {
     CHECK(mute_word_check("heck", true) == MUTE_WORD_OK && mute_word_check("darn*", true) == MUTE_WORD_OK);
@@ -671,6 +761,7 @@ int main(void)
     test_stats();
     test_words();
     test_wordlists();
+    test_texts();
     remove_tree();
     mute_text_free(&decoded);
     printf("%d checks, %d failed\n", checks, failures);

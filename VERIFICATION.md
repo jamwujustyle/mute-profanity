@@ -1,5 +1,89 @@
 # Verification
 
+## 22 December 2026 — the C command, settings window and installer (unreleased)
+
+`src/linux` now holds the whole Linux app in C: the engine, the `profanity`
+command with its installer, and the settings and cooldown windows. The
+download and `install.sh` still deliver the Python app. Observed on Ubuntu
+26.04.1 with GNOME Shell 50.1, IBus 1.5.34-rc2 and GTK 3; nothing was
+installed or switched on in the desktop session, and its input sources,
+extensions and home folder were unchanged afterwards.
+
+### Checks
+
+- `tools/test-linux.sh`: 46 checks, all passed. Each installs the staged
+  programs into a home folder of its own and runs the real commands; half of
+  them repeat in a home folder named with spaces, quotes, `%`, `$` and a
+  backtick. Covered: the installed files and their contents; a copy that
+  installs itself again; replacing a Python installation while keeping
+  settings and dictionaries; refusing to overwrite a `profanity` command that
+  is not ours; refusing an incomplete copy or a missing GTK before writing
+  anything; `on` loading the engines through a restarted private
+  `ibus-daemon` and switching the US and RU sources while keeping their order
+  and other layouts; failed, empty and hanging restarts leaving the sources
+  untouched; `off` and `uninstall` putting the sources back; the Shell
+  extension lists; and the standard folder variables.
+- In the same run, words were typed through a real IBus input context into
+  the engine that the private daemon started from the installed folder:
+  `assume`, `455` and `hello` passed, the last key of a swear word was
+  withheld in the English and in the Russian source, `profanity status` then
+  said "on" and the counter read one reaction.
+- The same 46 checks with all three programs built under AddressSanitizer and
+  UBSan, with leak detection: passed, no report.
+- `MUTE_SETTINGS_PROBE=build/settings-probe tools/test-ui.sh`: 24 checks of
+  the C settings and cooldown windows in a private virtual display, all
+  passed, and again under the sanitizers. They cover every check of the
+  Python window plus saving what the background changed meanwhile, closing
+  the window while the filter starts, the pause shown in the status, and the
+  cooldown ending with a pause or with the filter. GTK and GLib complaints
+  stop the probe (`G_DEBUG=fatal-criticals`); none occurred.
+- The same sequence of 56 commands was run through the Python and the C
+  `profanity` in separate sandboxes. Output, exit status and the saved
+  settings file were identical except for three intended wordings (the list
+  of commands after a mistyped one, "Settings window" in place of "GTK / gi"
+  in `doctor`, and `profanity install` in place of `run.py install`).
+- `MUTE_MODAL_PROBE=build/modal-probe tools/test-gnome.sh` in a private
+  headless GNOME Shell 50.1: the C client found the extension, showed the
+  cooldown with its full-stage grab, hid it, refused a non-finite length, and
+  released it on disable.
+- `make check`: 567 checks of the C core (254 new ones for the interface
+  texts), none failed; the ordinary Python suite still passes (332 checks,
+  118 of them need the separate runners).
+
+On this machine the installation checks and the command comparison were also
+run inside a sandbox (`bwrap`) in which the home folder, `/tmp`, the session's
+runtime folder and the network are replaced by empty private ones. The private
+GNOME Shell check cannot start its bus there and ran without it, on its own
+private bus and folders as before.
+
+### Measured
+
+| Measurement | C | Python |
+| --- | ---: | ---: |
+| `profanity check WORD`, start to finish | 3.2 ms | 69 ms |
+| Peak memory of that command | 5.1 MiB | 16.8 MiB |
+| Settings window open, resident memory | 92.7 MiB | 119.8 MiB |
+| Of which private to the process | 16.2 MiB | 33.0 MiB |
+| The whole app on disk (`build/stage`) | 788 KB | — |
+
+The settings window exists only while it is open; most of its memory is GTK
+itself. Times are medians of 30 runs; memory was read once per program.
+
+### Not observed
+
+- Any of the C programs in the real desktop session: not installed and not
+  activated. `profanity on` restarting the real IBus service through systemd
+  was replaced by the stand-in.
+- The emergency pause from the GNOME extension into the C command by a real
+  key press; the command line it builds is checked without a Shell, and
+  `profanity pause` itself is checked.
+- The fallback cooldown window opened by the engine: the installed-flow check
+  has no display, so the window program exits at once there. The window is
+  checked on its own.
+- Other GNOME, IBus or GTK versions on this machine; the workflow builds and
+  runs the checks on the GitHub runner's versions.
+- Architectures other than x86-64.
+
 ## 22 December 2026 — the C input-method engine (unreleased)
 
 `src/linux` is the IBus engine rebuilt in C on top of the C core. It is not
