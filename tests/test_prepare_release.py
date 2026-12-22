@@ -33,12 +33,13 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM":
 
 class RulesTests(unittest.TestCase):
     def test_documentation_tests_and_check_tools_alone_are_no_release(self):
-        for path in ("README.md", "docs/images/settings.png", "tests/test_cli.py", ".github/workflows/tests.yml",
+        for path in ("README.md", "docs/images/settings.png", "tests/test_policy.py", ".github/workflows/tests.yml",
                      "tools/test-ui.sh", "tools/release-notes.py", "tools/prepare-release.py", "BUILDING.md"):
             with self.subTest(path=path):
                 self.assertFalse(prepare_release.releasable(path))
         for path in ("src/linux/settings.c", "assets/gnome-extension/extension.js", "mute_profanity/detector.py",
-                     "install.sh", "Makefile", "run.py", "LICENSE", "tools/build-windows.py", "tools/package-linux.py"):
+                     "install.sh", "Makefile", "src/windows/guard.c", "LICENSE", "tools/package-windows.py",
+                     "tools/package-linux.py"):
             with self.subTest(path=path):
                 self.assertTrue(prepare_release.releasable(path))
 

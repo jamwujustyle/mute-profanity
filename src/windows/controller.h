@@ -47,14 +47,12 @@ typedef struct {
     bool injected;        /* sent by a program, not typed */
     bool private_field;   /* a password field */
     bool can_erase;
-    bool emergency;       /* Ctrl+Shift+F12 */
 } mute_key_event;
 
 typedef struct {
     bool suppress;   /* do not pass the key on */
     int erase;       /* characters to remove from the field */
     int seconds;     /* length of the cooldown that has just started */
-    bool pause;      /* the emergency pause was pressed */
     bool reload;     /* a good moment to look for changed settings */
 } mute_decision;
 
@@ -62,7 +60,6 @@ typedef struct {
     const mute_settings *settings;   /* borrowed, with the matcher */
     mute_matcher *matcher;
     mute_cooldown cooldown;
-    double local_pause_until;        /* an emergency pause, kept even if saving it failed */
     mute_text text;                  /* the word being typed */
     mute_focus focus;
     bool erasable, suspended;
@@ -71,11 +68,10 @@ typedef struct {
 /* `settings` and `matcher` are borrowed and must outlive their use here. */
 void mute_controller_init(mute_controller *controller, const mute_settings *settings, mute_matcher *matcher);
 void mute_controller_free(mute_controller *controller);
-/* Swap in new rules. `explicit_refresh` is a settings command, the only thing
-   that acknowledges a deliberate Resume; a reload after a typed word keeps an
-   emergency pause whose saving failed. */
+/* Swap in new rules. Settings that switch the filter off or pause it end a
+   cooldown that is running. No key does: a cooldown runs out by itself. */
 void mute_controller_update(mute_controller *controller, const mute_settings *settings, mute_matcher *matcher,
-                            bool explicit_refresh, double wall_time);
+                            double wall_time);
 void mute_controller_reset(mute_controller *controller);
 bool mute_controller_active(const mute_controller *controller, double wall_time);
 bool mute_controller_blocking(const mute_controller *controller, double now, double wall_time);

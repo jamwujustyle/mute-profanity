@@ -28,7 +28,6 @@
 
 enum {
     WORK_STOP = WM_APP + 1,   /* thread messages for the worker */
-    WORK_PAUSE,
     WORK_PENALTY,
     WORK_RELOAD
 };
@@ -139,38 +138,17 @@ static void work_reload(bool explicit_refresh)
         AcquireSRWLockExclusive(&guard.lock);
         retired = guard.rules;
         guard.rules = fresh;
-        mute_controller_update(&guard.controller, &fresh->settings, fresh->matcher, explicit_refresh, mute_wall_clock());
+        mute_controller_update(&guard.controller, &fresh->settings, fresh->matcher, mute_wall_clock());
         ReleaseSRWLockExclusive(&guard.lock);
         free(guard.version);
         guard.version = version;
     } else {
-        if (explicit_refresh) {
-            AcquireSRWLockExclusive(&guard.lock);
-            mute_controller_update(&guard.controller, &guard.rules->settings, guard.rules->matcher, true,
-                                   mute_wall_clock());
-            ReleaseSRWLockExclusive(&guard.lock);
-        }
         mute_settings_free(&loaded);
         free(version);
     }
     rules_free(retired);
     if ((changed || explicit_refresh) && cooldown_left(NULL) <= 0)
         mute_overlay_hide();
-}
-
-static void work_pause(void)
-{
-    /* The pause already holds in memory; here it is written down, so that
-       the settings window and a later start know about it too. */
-    mute_overlay_hide();
-    AcquireSRWLockExclusive(&guard.lock);
-    double until = guard.controller.local_pause_until;
-    ReleaseSRWLockExclusive(&guard.lock);
-    mute_settings current;
-    mute_settings_load(&current);
-    current.paused_until = until;
-    mute_settings_save(&current);
-    mute_settings_free(&current);
 }
 
 static void work_penalty(void)
@@ -216,9 +194,6 @@ static DWORD WINAPI worker(void *unused)
             case WORK_STOP:
                 mute_overlay_hide();
                 return 0;
-            case WORK_PAUSE:
-                work_pause();
-                break;
             case WORK_PENALTY:
                 work_penalty();
                 break;
@@ -382,14 +357,13 @@ static LRESULT CALLBACK keyboard_hook(int code, WPARAM message, LPARAM pointer)
     }
     if (key == VK_CAPITAL && !was_down)
         guard.caps = !guard.caps;
-    bool control = held(VK_CONTROL, VK_LCONTROL, VK_RCONTROL), shift = held(VK_SHIFT, VK_LSHIFT, VK_RSHIFT),
-         alt = held(VK_MENU, VK_LMENU, VK_RMENU), windows = held(VK_LWIN, VK_RWIN, 0);
+    bool control = held(VK_CONTROL, VK_LCONTROL, VK_RCONTROL), alt = held(VK_MENU, VK_LMENU, VK_RMENU),
+         windows = held(VK_LWIN, VK_RWIN, 0);
     guard_focus where = read_focus();
     mute_key_event event = {.key = key_kind(key), .focus = where.focus, .down = true,
                             .shortcut = control || alt || windows, .injected = injected && !guard.judge_injected,
                             .private_field = where.private_field,
-                            .can_erase = where.focus.window && where.focus.control,
-                            .emergency = key == VK_F12 && control && shift};
+                            .can_erase = where.focus.window && where.focus.control};
     if (event.key == MUTE_KEY_TEXT)
         event.key = translate(data, where.focus.layout, &event);
     AcquireSRWLockExclusive(&guard.lock);
@@ -397,9 +371,7 @@ static LRESULT CALLBACK keyboard_hook(int code, WPARAM message, LPARAM pointer)
     ReleaseSRWLockExclusive(&guard.lock);
     if (decision.erase)
         erase(decision.erase, &where.focus);
-    if (decision.pause)
-        ask_worker(WORK_PAUSE);
-    else if (decision.seconds)
+    if (decision.seconds)
         ask_worker(WORK_PENALTY);
     if (decision.reload)
         ask_worker(WORK_RELOAD);

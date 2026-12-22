@@ -21,7 +21,7 @@ class ReleaseNotesTests(unittest.TestCase):
         (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
         return root
 
-    def test_the_windows_app_and_the_linux_programs_state_one_version(self):
+    def test_the_reference_package_and_the_c_programs_state_one_version(self):
         self.assertEqual(release_notes.code_version(), __version__)
         with tempfile.TemporaryDirectory() as directory:
             root = self.tree(Path(directory), c_version="1.2.4")

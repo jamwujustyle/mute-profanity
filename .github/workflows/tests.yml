@@ -80,19 +80,8 @@ jobs:
       - name: Repeat that under the memory detectors
         run: make check-linux-sanitize
 
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-          architecture: x64
-      - name: Verify Windows policy and interface
-        run: python -m unittest discover -s tests -p "test_windows*.py" -v
-
-  # The Windows programs are cross-compiled on Ubuntu, as the download will
-  # be, and then run on Windows itself.
+  # The Windows programs are cross-compiled on Ubuntu, as the download is,
+  # and then run on Windows itself.
   windows-c-build:
     runs-on: ubuntu-24.04
     steps:
@@ -105,6 +94,8 @@ jobs:
         run: |
           make windows windows-checks
           ls -l build/windows/*.exe
+      - name: Check what Mute.exe needs and that it packs into the download
+        run: /usr/bin/python3 tools/package-windows.py
       - uses: actions/upload-artifact@v4
         with:
           name: windows-checks
