@@ -136,9 +136,9 @@ _TEXTS = {
                     "Где работает фильтр и как переключать язык"),
     "where_text": (
         "Works only with the «Тише EN» / «Тише RU» input sources, in applications that use IBus. "
-        "Super+Space switches language. Ctrl+Shift+F12 pauses the filter.",
+        "Super+Space switches language.",
         "Работает только с источниками ввода «Тише EN» / «Тише RU» в приложениях с IBus. "
-        "Super+Space — сменить язык. Ctrl+Shift+F12 — пауза."),
+        "Super+Space — сменить язык."),
     "where_note": (
         "The start button loads the input method and replaces the ordinary US/RU sources with "
         "Тише EN/RU. Other layouts are kept. After that this window can be closed: IBus starts "

@@ -112,7 +112,7 @@ char *mute_install_component_xml(const char *engine, const char *icon)
         g_string_append(out, "    <engine>\n");
         append_element(out, "      ", "name", name);
         append_element(out, "      ", "longname", engines[index][2]);
-        append_element(out, "      ", "description", "Локальная проверка слов; Ctrl+Shift+F12 — пауза");
+        append_element(out, "      ", "description", "Локальная проверка слов");
         append_element(out, "      ", "language", engines[index][0]);
         append_element(out, "      ", "license", "MIT");
         append_element(out, "      ", "author", "Mute contributors");
@@ -350,7 +350,7 @@ static gboolean install_files(const mute_install_paths *paths, const char *sourc
         ok = write_file(paths->component, text, -1, 0644, error);
         g_free(text);
     }
-    /* The Shell extension and the command it runs for the emergency pause. */
+    /* The Shell extension. */
     if (ok && g_mkdir_with_parents(paths->extension, 0700) != 0) {
         g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno), "Cannot create %s: %s", paths->extension, g_strerror(errno));
         ok = FALSE;
@@ -361,16 +361,6 @@ static gboolean install_files(const mute_install_paths *paths, const char *sourc
         ok = copy_file(from, to, 0644, error);
         g_free(from);
         g_free(to);
-    }
-    if (ok) {
-        mute_buffer bridge = {0};
-        mute_buffer_text(&bridge, "{\"entry_path\": ");
-        mute_buffer_json_string(&bridge, command);
-        mute_buffer_text(&bridge, "}\n");
-        gchar *to = g_build_filename(paths->extension, "bridge.json", NULL);
-        ok = write_file(to, bridge.data, (gssize)bridge.length, 0600, error);
-        g_free(to);
-        mute_buffer_free(&bridge);
     }
     if (ok) {
         gchar *directory = g_path_get_dirname(paths->component);

@@ -26,7 +26,7 @@ const MAX_SECONDS = 60;
 
 const CooldownDialog = GObject.registerClass(
 class CooldownDialog extends ModalDialog.ModalDialog {
-    _init(pause) {
+    _init() {
         // GNOME's ModalDialog binds its outer actor and event-inhibiting
         // lightbox to the entire stage, including secondary monitors. open()
         // succeeds only when Main.pushModal acquired the full keyboard/pointer
@@ -41,7 +41,6 @@ class CooldownDialog extends ModalDialog.ModalDialog {
         this._timer = 0;
         this._deadline = 0;
         this._maximumDeadline = GLib.get_monotonic_time() + MAX_SECONDS * 1_000_000;
-        this._pause = pause;
         this.contentLayout.add_child(new Dialog.MessageDialogContent({
             title: 'Watch your language.',
             description: 'Profanity blocked. Take a breath and rephrase.',
@@ -51,27 +50,12 @@ class CooldownDialog extends ModalDialog.ModalDialog {
             x_align: Clutter.ActorAlign.CENTER,
         });
         this.contentLayout.add_child(this._countdown);
-        const hint = new St.Label({
-            text: 'Ctrl+Shift+F12: dismiss and pause the filter',
-            style_class: 'message-dialog-description',
-        });
-        hint.clutter_text.line_wrap = true;
-        this.contentLayout.add_child(hint);
-        this.connect('captured-event', (_actor, event) => {
-            if (event.type() === Clutter.EventType.KEY_PRESS) {
-                const required = Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.SHIFT_MASK;
-                if (event.get_key_symbol() === Clutter.KEY_F12 &&
-                    (event.get_state() & required) === required)
-                    this._pause();
-            }
-            // The modal deliberately has no close/submit actions. Only the
-            // countdown and the emergency shortcut release desktop input.
-            return Clutter.EVENT_STOP;
-        });
+        // The modal deliberately has no close/submit actions and no shortcut.
+        // Only the countdown releases desktop input.
+        this.connect('captured-event', () => Clutter.EVENT_STOP);
         this.connect('destroy', () => {
             this._stopTimer();
             this.popModal();
-            this._pause = null;
         });
     }
 
@@ -132,16 +116,6 @@ export default class MuteProfanityExtension extends Extension {
         this._dbus = null;
         this._searchEntryText = null;
         this._searchEntryWasSensitive = false;
-        const bridge = this.dir.get_child('bridge.json');
-        const size = bridge.query_info('standard::size', Gio.FileQueryInfoFlags.NONE, null).get_size();
-        if (size > 4096)
-            throw new Error('Mute bridge configuration is too large');
-        const [, bytes] = bridge.load_contents(null);
-        const config = JSON.parse(new TextDecoder().decode(bytes));
-        if (typeof config.entry_path !== 'string' || !GLib.path_is_absolute(config.entry_path) ||
-            !Gio.File.new_for_path(config.entry_path).query_exists(null))
-            throw new Error('Mute requires its installed command');
-        this._entryPath = config.entry_path;
         try {
             this._markSearchEntry();
             this._dbus = Gio.DBusExportedObject.wrapJSObject(INTERFACE_XML, this);
@@ -151,7 +125,6 @@ export default class MuteProfanityExtension extends Extension {
                 this._dbus?.unexport();
             } finally {
                 this._dbus = null;
-                this._entryPath = null;
                 this._restoreSearchEntryHints();
             }
             throw error;
@@ -191,7 +164,7 @@ export default class MuteProfanityExtension extends Extension {
         const duration = Math.max(1, Math.min(MAX_SECONDS, Math.ceil(seconds)));
         try {
             if (!this._dialog) {
-                const dialog = new CooldownDialog(() => this._emergencyPause());
+                const dialog = new CooldownDialog();
                 this._dialog = dialog;
                 dialog.connect('destroy', () => {
                     if (this._dialog === dialog)
@@ -214,25 +187,6 @@ export default class MuteProfanityExtension extends Extension {
         dialog?.dismiss();
     }
 
-    _emergencyPause() {
-        const entry = this._entryPath;
-        this.Hide();
-        try {
-            // Pass argv directly: installation paths are never shell code.
-            const process = Gio.Subprocess.new([entry, 'pause'],
-                Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
-            process.wait_async(null, (source, result) => {
-                try {
-                    source.wait_finish(result);
-                } catch (error) {
-                    logError(error, 'Mute emergency pause could not finish');
-                }
-            });
-        } catch (error) {
-            logError(error, 'Mute emergency pause could not start');
-        }
-    }
-
     disable() {
         try {
             this.Hide();
@@ -241,7 +195,6 @@ export default class MuteProfanityExtension extends Extension {
                 this._dbus?.unexport();
             } finally {
                 this._dbus = null;
-                this._entryPath = null;
                 this._restoreSearchEntryHints();
             }
         }

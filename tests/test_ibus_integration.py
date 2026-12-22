@@ -699,17 +699,16 @@ class IBusIntegration(unittest.TestCase):
         self.assertTrue(self.press(self.IBus.KEY_Return))
         self.assertEqual(self.commits, [])
 
-    def test_emergency_pause_cancels_cooldown_and_passes_input(self):
-        self.type_text("fuck", blocked_last=True)
+    def test_no_shortcut_pauses_the_filter_or_ends_the_cooldown(self):
         modifiers = int(self.IBus.ModifierType.CONTROL_MASK | self.IBus.ModifierType.SHIFT_MASK)
-        self.config.save(replace(self.config.load(), pause_minutes=12))
-        self.runtime.reload()
-        self.assertTrue(self.press(self.IBus.KEY_F12, modifiers))
-        self.assertGreater(self.config.load().paused_until, time.time() + 12 * 60 - 10)
-        self.assertLess(self.config.load().paused_until, time.time() + 12 * 60 + 10)
-        self.assertEqual(self.runtime.cooldown.remaining(), 0)
-        self.assertFalse(self.press(ord("a")))
-        self.assertEqual(self.engine.composition.text, "")
+        # The former emergency shortcut is an ordinary application shortcut now.
+        self.assertFalse(self.press(self.IBus.KEY_F12, modifiers))
+        self.assertEqual(self.config.load().paused_until, 0)
+        self.type_text("fuck", blocked_last=True)
+        self.assertFalse(self.press(self.IBus.KEY_F12, modifiers))
+        self.assertEqual(self.config.load().paused_until, 0)
+        self.assertGreater(self.runtime.cooldown.remaining(), 0)
+        self.assertTrue(self.press(ord("a")))
         self.assertEqual(self.commits, [])
 
     def test_disabled_filter_clears_tracker_without_flush_or_preedit(self):
@@ -760,8 +759,8 @@ class IBusIntegration(unittest.TestCase):
         release = int(self.IBus.ModifierType.RELEASE_MASK)
         self.assertFalse(self.press(ord("o"), release))
         self.assertFalse(self.press(self.IBus.KEY_space, release))
-        emergency = int(self.IBus.ModifierType.CONTROL_MASK | self.IBus.ModifierType.SHIFT_MASK)
-        self.assertFalse(self.press(self.IBus.KEY_F12, release | emergency))
+        modifiers = int(self.IBus.ModifierType.CONTROL_MASK | self.IBus.ModifierType.SHIFT_MASK)
+        self.assertFalse(self.press(self.IBus.KEY_F12, release | modifiers))
         self.assertEqual(self.engine.composition.text, "hello")
         self.assertEqual(self.commits, [])
         self.assertEqual(self.config.load().paused_until, 0)

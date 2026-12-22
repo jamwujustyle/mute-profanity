@@ -339,16 +339,6 @@ class SettingsWindow(unittest.TestCase):
         self.assertEqual(state["message"], "Счётчики сброшены.")
         self.assertEqual(self.stats.summary().since, today.isoformat())
 
-    def test_emergency_pause_on_the_cooldown_uses_the_saved_length(self):
-        from dataclasses import replace
-
-        self.config.save(replace(self.config.load(), pause_minutes=30))
-        self.probe("popup", 10)
-        before = time.time()
-        state = self.probe("popup-key", KEY_F12, CONTROL_SHIFT)
-        self.assertTrue(state["popup_closed"])
-        self.assertAlmostEqual(self.config.load().paused_until, before + 1800, delta=5)
-
     def test_cooldown_is_english_and_closes_at_deadline(self):
         state = self.probe("popup", 0.6)
         self.assertEqual(state["popup_title"], "Watch your language.")
@@ -379,14 +369,11 @@ class SettingsWindow(unittest.TestCase):
         self.config.save(replace(self.config.load(), enabled=False))
         self.wait_for(lambda state: state["popup_closed"], "the cooldown to end with the filter")
 
-    def test_cooldown_ignores_escape_and_allows_emergency_pause(self):
+    def test_no_key_dismisses_the_cooldown_or_pauses_the_filter(self):
         self.probe("popup", 10)
-        self.assertFalse(self.probe("popup-key", KEY_ESCAPE, 0)["popup_closed"])
-        self.assertFalse(self.probe("popup-key", KEY_F12, 1)["popup_closed"])
-        state = self.probe("popup-key", KEY_F12, CONTROL_SHIFT)
-        self.assertTrue(state["popup_closed"])
-        self.assertGreater(self.config.load().paused_until, time.time() + 290)
-        self.assertFalse(state["popup_grabbed"])
+        for key, modifiers in ((KEY_ESCAPE, 0), (KEY_F12, 1), (KEY_F12, CONTROL_SHIFT)):
+            self.assertFalse(self.probe("popup-key", key, modifiers)["popup_closed"])
+        self.assertEqual(self.config.load().paused_until, 0)
 
 
 if __name__ == "__main__":
