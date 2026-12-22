@@ -72,8 +72,6 @@ static struct {
     mute_text scratch;
 } runtime;
 
-static void engine_forget(MuteEngine *self);
-
 /* ---- the shared state ---- */
 
 static gboolean runtime_active(void)
@@ -153,23 +151,6 @@ static void runtime_stop(void)
     runtime.matcher = NULL;
     runtime.lists = NULL;
     runtime.engines = NULL;
-}
-
-static void runtime_pause(void)
-{
-    mute_cooldown_cancel(&runtime.cooldown);
-    mute_modal_hide();
-    int minutes = runtime.settings.pause_minutes;
-    runtime.settings.paused_until = mute_wall_clock() + minutes * 60.0;
-    /* The emergency shortcut must work even with a full or read-only disk. */
-    mute_settings_save(&runtime.settings);
-    gchar *message = g_strdup_printf("Filter paused for %d %s.", minutes, minutes == 1 ? "minute" : "minutes");
-    for (guint index = 0; index < runtime.engines->len; index++) {
-        MuteEngine *engine = g_ptr_array_index(runtime.engines, index);
-        engine_forget(engine);
-        ibus_engine_update_auxiliary_text(IBUS_ENGINE(engine), ibus_text_new_from_string(message), TRUE);
-    }
-    g_free(message);
 }
 
 static void popup_closed(GPid pid, gint status, gpointer data)
@@ -371,11 +352,6 @@ static gboolean mute_engine_process_key_event(IBusEngine *engine, guint keyval, 
     MuteEngine *self = (MuteEngine *)engine;
     if (state & IBUS_RELEASE_MASK)
         return FALSE;
-    const guint emergency = IBUS_CONTROL_MASK | IBUS_SHIFT_MASK;
-    if (keyval == IBUS_KEY_F12 && (state & emergency) == emergency) {
-        runtime_pause();
-        return TRUE;
-    }
     if (self->confidential)
         return FALSE;
     if (!runtime_active()) {

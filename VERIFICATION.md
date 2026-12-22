@@ -1,5 +1,36 @@
 # Verification
 
+## 22 December 2026 — Linux: the Ctrl+Shift+F12 shortcut removed (unreleased)
+
+The shortcut no longer pauses the filter or dismisses the cooldown: the input
+method passes it to the application like any other shortcut, the cooldown
+window swallows every key, and the GNOME extension stops every event and
+starts no program. Observed on Ubuntu 26.04.1 (x86-64, GNOME Shell 50.1).
+Nothing was installed or switched on in the desktop session.
+
+### Checks
+
+- `make check`: 567 core checks, none failed.
+- `make check-engine`: 32 checks in a private IBus session, passed. One of
+  them presses Ctrl+Shift+F12 before and during a cooldown: the key is passed
+  on, nothing is paused and the cooldown keeps running.
+- `make check-settings`: 23 window checks in a private display, passed.
+  Escape, F12 and Ctrl+Shift+F12 leave the cooldown window open and the
+  settings unpaused.
+- `tools/test-linux.sh`: 46 installation checks in a sandbox with a private
+  home folder, passed; the installed tree no longer holds `bridge.json`.
+- `tools/test-gnome.sh` in a private headless GNOME Shell 50.1: the extension
+  loads without `bridge.json`; Show, expiry, Hide and release on disable
+  passed, also through the programs' own client.
+- `python3 -m unittest discover -s tests`: 286 run, all passed; 102 need a
+  display or a private session and are covered by the runners above.
+
+### Not checked
+
+- A real desktop session, and an update over a running Shell that still holds
+  the previous extension: that one keeps its shortcut until the next sign-in.
+- Windows: unchanged, the shortcut is still there.
+
 ## 22 December 2026 — the Python Linux app removed; Chrome typed through the C engine (unreleased)
 
 The Python input method, settings window and installer for Linux are gone

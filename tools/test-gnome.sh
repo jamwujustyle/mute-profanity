@@ -70,7 +70,6 @@ if [[ "${MUTE_GNOME_PRIVATE_DBUS:-}" != 1 ]]; then
     # Memory backends are process-local, so stage schema defaults seen by Shell
     # instead of writing a setting in a separate process and assuming it persists.
     /usr/bin/python3 - "$task_root" "$test_root" <<'PY'
-import json
 from pathlib import Path
 import shutil
 import sys
@@ -91,7 +90,6 @@ for path in Path("/usr/share/glib-2.0/schemas").iterdir():
 )
 target = temporary / "data/gnome-shell/extensions/mute-profanity@local"
 shutil.copytree(source / "assets/gnome-extension", target)
-(target / "bridge.json").write_text(json.dumps({"entry_path": str(source / "build/stage/bin/profanity")}))
 # Read-only instrumentation exists only in the disposable copy. It checks that
 # the production countdown actually destroys its actor and releases its grab.
 extension = target / "extension.js"

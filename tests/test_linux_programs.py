@@ -249,7 +249,6 @@ class LinuxPrograms(unittest.TestCase):
             ".config/systemd/user/" + SERVICE + ".d/60-mute-profanity.conf",
             ".local/bin/profanity",
             ".local/share/applications/mute-profanity.desktop",
-            ".local/share/gnome-shell/extensions/" + UUID + "/bridge.json",
             ".local/share/gnome-shell/extensions/" + UUID + "/extension.js",
             ".local/share/gnome-shell/extensions/" + UUID + "/metadata.json",
             ".local/share/icons/hicolor/scalable/apps/mute-profanity.svg",
@@ -290,10 +289,8 @@ class LinuxPrograms(unittest.TestCase):
         quoted = re.sub(r'(["`$\\])', r"\\\1", str(self.app)).replace("%", "%%")
         self.assertIn(f'Exec="{quoted}/bin/mute-settings"\n', desktop)
         self.assertIn("Icon=mute-profanity\n", desktop)
-        bridge = self.data / "gnome-shell/extensions" / UUID / "bridge.json"
-        self.assertEqual(json.loads(bridge.read_text()), {"entry_path": str(self.app / "bin/profanity")})
-        self.assertEqual(stat.S_IMODE(bridge.stat().st_mode), 0o600)
-        self.assertEqual((bridge.parent / "extension.js").read_bytes(),
+        extension = self.data / "gnome-shell/extensions" / UUID
+        self.assertEqual((extension / "extension.js").read_bytes(),
                          (SOURCE / "assets/gnome-extension/extension.js").read_bytes())
 
     def test_the_profanity_command_reaches_the_installed_program(self):
@@ -395,7 +392,7 @@ class LinuxPrograms(unittest.TestCase):
                                 "[('xkb', 'ru'), ('xkb', 'us')]")
         self.assertEqual(result.stdout.splitlines(), [
             "Russian and English now use Mute. Their order and other keyboard layouts were preserved.",
-            "Super+Space switches languages. Ctrl+Shift+F12 pauses the filter.",
+            "Super+Space switches languages.",
             "Full desktop cooldown: sign out and back in once to load the GNOME extension.",
             "Profanity filter: on"])
         self.assertEqual(self.systemd_calls(), ["--user daemon-reload", "--user restart " + SERVICE])

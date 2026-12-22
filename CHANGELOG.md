@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-Nothing changes for an installed copy.
+### Changed
+
+- **Linux: nothing skips the cooldown any more.** Ctrl+Shift+F12 no longer
+  dismisses it or pauses the filter, on the cooldown screen or anywhere else.
+  A way out that is one key away took the point out of the wait. The cooldown
+  still ends by itself, after 60 seconds at most. To pause the filter, use the
+  Pause button in Settings or `profanity pause`. Windows keeps the shortcut
+  for now.
+
+### For contributors
 
 - The Python implementation of the Linux app is removed from the repository:
   the input method, the settings window, the installer and `install-linux.sh`.
@@ -14,8 +23,9 @@ Nothing changes for an installed copy.
   Chrome check drives the C engine. It now also types into a text field of a
   page: an ordinary word arrives, a swear word starts the cooldown with its
   last key withheld, and keys are swallowed until the cooldown ends.
-- The GNOME extension no longer knows how to start a Python script for the
-  emergency pause; every installation since 0.4.0 names the program itself.
+- The GNOME extension starts no program and reads no file any more, and the
+  installer no longer writes a `bridge.json` beside it. One left by an earlier
+  version stays until the app is uninstalled.
 
 ## 0.4.0 — 22 December 2026
 

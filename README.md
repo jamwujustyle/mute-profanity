@@ -44,7 +44,8 @@ while it waits.
   where the application allows it.
 - **Makes you wait.** A cooldown covers the monitors and blocks normal mouse
   and keyboard input for **8 → 16 → 32 → 60 seconds** on quick repeats, then
-  releases by itself. **Ctrl+Shift+F12** dismisses it and pauses the filter.
+  releases by itself. On Linux no key skips it; on Windows **Ctrl+Shift+F12**
+  still dismisses it and pauses the filter.
 - **Leaves ordinary text alone.** Numbers never trigger it, and neither does a
   word that is still on its way to an ordinary one: `455`, `assume` and `себя`
   pass.
@@ -147,9 +148,12 @@ have separate limits.
 
 **The cooldown** is in English. It covers the monitors and blocks normal
 mouse/keyboard interaction until it expires. It releases automatically; it does
-not suspend the operating system or its background work. **Ctrl+Shift+F12**
-dismisses the cooldown and pauses filtering, for five minutes unless you set
-another length. OS emergency controls remain available. After five minutes
+not suspend the operating system or its background work. On Linux no key
+dismisses it: it ends by itself, after 60 seconds at most, and pausing the
+filter is a deliberate step, the Pause button in Settings or `profanity pause`.
+On Windows **Ctrl+Shift+F12** still dismisses the cooldown and pauses
+filtering, for five minutes unless you set another length. OS emergency
+controls remain available. After five minutes
 without another match, the next penalty returns to its base duration.
 
 ## Settings
@@ -171,7 +175,8 @@ it.
   are off by default.
 - **Allowed words** and **My blocked words** are your personal lists.
 - **Progress** shows the counters and can reset them.
-- **Pause length** is used by the Pause button and Ctrl+Shift+F12.
+- **Pause length** is used by the Pause button, and by Ctrl+Shift+F12 on
+  Windows.
 - **Check a word** shows what the current rules do with any word without
   saving it.
 
@@ -442,8 +447,10 @@ wget -qO- https://github.com/jamwujustyle/mute-profanity/releases/latest/downloa
 реагирует сразу, без пробела и Enter, но только когда слово уже не может стать
 обычным: числа (`455`), «себя» и «хулиган» проходят, а короткое слово вроде
 «сука» проверяется в конце. Предупреждение — на английском, с отсчётом и
-автоматическим снятием блокировки. Ctrl+Shift+F12 закрывает предупреждение и
-ставит фильтр на паузу (по умолчанию на пять минут). Язык окна настроек —
+автоматическим снятием блокировки. В Linux его нельзя закрыть клавишей: оно
+снимается само, не позже чем через 60 секунд, а пауза ставится в настройках или
+командой `profanity pause`. В Windows Ctrl+Shift+F12 пока закрывает
+предупреждение и ставит фильтр на паузу (по умолчанию на пять минут). Язык окна настроек —
 русский или английский, выбирается в настройках.
 
 В GNOME один раз выйдите и войдите в сеанс после установки: это необходимо

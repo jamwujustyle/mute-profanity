@@ -391,7 +391,7 @@ int mute_desktop_enable(void)
     }
     bool modal_ready = mute_modal_request_enable();
     puts("Russian and English now use Mute. Their order and other keyboard layouts were preserved.");
-    puts("Super+Space switches languages. Ctrl+Shift+F12 pauses the filter.");
+    puts("Super+Space switches languages.");
     if (!modal_ready)
         puts("Full desktop cooldown: sign out and back in once to load the GNOME extension.");
     return 0;

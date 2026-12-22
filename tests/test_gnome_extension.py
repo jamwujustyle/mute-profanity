@@ -45,23 +45,14 @@ const Dialog = {}, Shell = {}, St = {};
 let failExport = false, failUnexport = false;
 const calls = {exports: 0, unexports: 0};
 const Gio = {
-    FileQueryInfoFlags: {NONE: 0},
-    File: {new_for_path() { return {query_exists() { return true; }}; }},
     DBus: {session: {}},
     DBusExportedObject: {wrapJSObject() { return {
         export() { calls.exports++; if (failExport) throw new Error('export failed'); },
         unexport() { calls.unexports++; if (failUnexport) throw new Error('cleanup failed'); },
     }; }},
 };
-const GLib = {path_is_absolute(value) { return value.startsWith('/'); }};
-class Extension {
-    constructor() {
-        this.dir = {get_child() { return {
-            query_info() { return {get_size() { return 32; }}; },
-            load_contents() { return [true, new TextEncoder().encode('{"entry_path":"/test/run.py"}')]; },
-        }; }};
-    }
-}
+const GLib = {};
+class Extension {}
 function equal(actual, expected, message) {
     if (actual !== expected)
         throw new Error(message + ': got ' + actual + ', expected ' + expected);
@@ -111,7 +102,6 @@ equal(failed, true, 'enable must report failure');
 equal(entry.get_input_hints(), 0x04, 'failed enable search hints');
 equal(extension._searchEntryText, null, 'failed enable entry cleanup');
 equal(extension._dbus, null, 'failed enable transport cleanup');
-equal(extension._entryPath, null, 'failed enable path cleanup');
 ''')
 
     @unittest.skipUnless(shutil.which("gjs"), "GJS runtime is not installed")
@@ -126,20 +116,12 @@ equal(extension._searchEntryText, null, 'disable after error entry cleanup');
 equal(calls.unexports, 1, 'transport must still be unexported');
 ''')
 
-    @unittest.skipUnless(shutil.which("gjs"), "GJS runtime is not installed")
-    def test_emergency_pause_runs_the_installed_command_without_a_shell(self):
-        self._run_search_entry_case('''
-const spawned = [];
-Gio.SubprocessFlags = {STDOUT_SILENCE: 1, STDERR_SILENCE: 2};
-Gio.Subprocess = {new(argv) { spawned.push(argv.join('|')); return {wait_async() {}}; }};
-const extension = new MuteProfanityExtension();
-extension.enable();
-extension._entryPath = "/opt/an app's folder/bin/profanity";
-extension._emergencyPause();
-equal(spawned[0], "/opt/an app's folder/bin/profanity|pause", 'the program is run directly');
-equal(spawned.length, 1, 'nothing else is started');
-extension.disable();
-''')
+    def test_nothing_dismisses_the_cooldown_and_no_program_is_started(self):
+        source = (ASSETS / "extension.js").read_text()
+        # Every event stops at the modal, whatever the key: there is no shortcut.
+        self.assertIn("this.connect('captured-event', () => Clutter.EVENT_STOP);", source)
+        for absent in ("F12", "Subprocess", "bridge.json", "load_contents", "get_key_symbol"):
+            self.assertNotIn(absent, source)
 
     def test_extension_metadata_and_dbus_contract_match_client(self):
         metadata = json.loads((ASSETS / "metadata.json").read_text())

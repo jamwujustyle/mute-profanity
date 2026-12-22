@@ -621,7 +621,7 @@ static Preferences *preferences_new(gboolean playground)
     GtkWidget *other = new_card();
     self->pause_minutes = new_spin(MUTE_PAUSE_MIN, MUTE_PAUSE_MAX, settings->pause_minutes);
     g_signal_connect(self->pause_minutes, "value-changed", G_CALLBACK(pause_length_changed), self);
-    add_row(other, new_label(TR(PAUSE_MINUTES), FALSE), self->pause_minutes, TR(PAUSE_MINUTES_HINT));
+    add_row(other, new_label(TR(PAUSE_MINUTES), FALSE), self->pause_minutes, NULL);
     self->ui_language = gtk_combo_box_text_new();
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(self->ui_language), "auto", TR(LANGUAGE_AUTO));
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(self->ui_language), "en", TR(LANGUAGE_EN));
@@ -747,19 +747,12 @@ static gboolean intervention_tick(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
+/* No key dismisses the cooldown: it ends at its deadline. */
 static gboolean intervention_key(GtkWidget *widget, GdkEventKey *event, gpointer data)
 {
     (void)widget;
-    Intervention *self = data;
-    const guint emergency = GDK_CONTROL_MASK | GDK_SHIFT_MASK;
-    if (event->keyval == GDK_KEY_F12 && (event->state & emergency) == emergency) {
-        mute_settings settings;
-        mute_settings_load(&settings);
-        settings.paused_until = mute_wall_clock() + settings.pause_minutes * 60.0;
-        mute_settings_save(&settings);
-        mute_settings_free(&settings);
-        intervention_close(self);
-    }
+    (void)event;
+    (void)data;
     return TRUE;
 }
 
@@ -836,7 +829,6 @@ static Intervention *intervention_new(double seconds)
         gtk_box_pack_start(GTK_BOX(content), self->countdowns[index], FALSE, FALSE, 0);
         self->progress[index] = gtk_progress_bar_new();
         gtk_box_pack_start(GTK_BOX(content), self->progress[index], FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(content), new_label("Emergency pause: Ctrl+Shift+F12", TRUE), FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(outer), content, TRUE, TRUE, 0);
     }
     g_signal_connect(self->surfaces[0], "map-event", G_CALLBACK(intervention_mapped), self);
