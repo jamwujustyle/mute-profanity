@@ -1,5 +1,52 @@
 # Verification
 
+## 22 December 2026 — the Python Linux app removed; Chrome typed through the C engine (unreleased)
+
+The Python input method, settings window and installer for Linux are gone
+from the repository, and every Linux check now drives the C programs. Observed
+on Ubuntu 26.04.1 (x86-64, GNOME Shell 50.1, IBus 1.5.34-rc2). Nothing was
+installed or switched on in the desktop session.
+
+### Checks
+
+- `make check`: 567 core checks, none failed.
+- `make check-engine`: 32 checks in a private IBus session, passed; again
+  with the engine under AddressSanitizer and UBSan, passed. The private
+  daemon now learns the input methods from the component file the installer
+  writes.
+- `make check-settings`: 24 window checks in a private display, passed.
+- `tools/test-linux.sh`: 46 installation checks in a sandbox with a private
+  home folder, passed.
+- `tools/test-gnome.sh` with the programs' own client in a private headless
+  GNOME Shell 50.1: availability, Show, Hide and release on disable passed.
+- `python3 -m unittest discover -s tests`: 287 run, all passed, also with the
+  GObject bindings made unavailable; 103 need a display or a private session
+  and are covered by the runners above.
+
+### Chrome
+
+`tools/test-chrome.py` with Google Chrome 158 in a private X display, a fresh
+profile and a private D-Bus and IBus session, Chrome using the C engine as
+its input method through the GTK input module. The keys were real key
+presses injected into that private display.
+
+- **Address bar:** `chrome://ver` and Enter opened `chrome://version/`, as it
+  does without the engine; 28 key events passed through the engine.
+- **Text field of a page:** `assume ` arrived in the field. Typing the
+  README's example swear word started the cooldown and its last key never
+  reached the page. A key pressed during the cooldown was swallowed, and
+  typing continued after the cooldown ended.
+- **Erasing did not happen there.** The field kept the letters before the
+  withheld key. Chrome did not offer the text around the cursor in this
+  setup, and the engine erases only what the application confirms.
+
+### Not checked
+
+- Chrome under Wayland, where it reaches IBus through GNOME Shell and not
+  through the GTK input module; whether erasing works there is unknown.
+- Other applications, and Russian typed into Chrome.
+- A real desktop session, as before.
+
 ## 22 December 2026 — 0.4.0: the download and the installer deliver the C programs
 
 `Mute-Linux-<processor>.tar.gz` replaces the Python source archive, and

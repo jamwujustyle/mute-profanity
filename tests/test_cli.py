@@ -3,16 +3,14 @@ from dataclasses import replace
 from datetime import date, timedelta
 import importlib.util
 import io
-import json
 import os
 from pathlib import Path
-import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from types import SimpleNamespace
 
-from mute_profanity import __version__, cli, config, desktop, gnome_modal, install, stats
+from mute_profanity import __version__, cli, config, stats, windows, windows_app
 
 
 class CommandTests(unittest.TestCase):
@@ -24,20 +22,19 @@ class CommandTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         config.save(config.Settings(allow_words=["example"], paused_until=123))
 
-    def test_off_disables_saved_checking_releases_popup_and_restores_native_sources(self):
-        with patch.object(desktop, "main", return_value=0) as backend, \
-             patch.object(gnome_modal, "try_hide") as hide, redirect_stdout(io.StringIO()) as output:
+    def test_off_disables_saved_checking_and_stops_the_app(self):
+        with patch.object(windows_app, "main", return_value=0) as backend, \
+             redirect_stdout(io.StringIO()) as output:
             self.assertEqual(cli.switch(False), 0)
         self.assertFalse(config.load().enabled)
         self.assertEqual(config.load().paused_until, 0)
         self.assertEqual(config.load().allow_words, ["example"])
         backend.assert_called_once_with("disable")
-        hide.assert_called_once_with()
         self.assertEqual(output.getvalue(), "Profanity filter: off\n")
 
     def test_on_clears_pause_and_enables_saved_checking(self):
         config.save(replace(config.load(), enabled=False, paused_until=9999999999))
-        with patch.object(desktop, "main", return_value=0) as backend, redirect_stdout(io.StringIO()) as output:
+        with patch.object(windows_app, "main", return_value=0) as backend, redirect_stdout(io.StringIO()) as output:
             self.assertEqual(cli.switch(True), 0)
         self.assertTrue(config.load().enabled)
         self.assertEqual(config.load().paused_until, 0)
@@ -45,17 +42,16 @@ class CommandTests(unittest.TestCase):
         backend.assert_called_once_with("enable")
         self.assertEqual(output.getvalue(), "Profanity filter: on\n")
 
-    def test_status_off_needs_no_desktop_connection(self):
+    def test_status_off_does_not_ask_the_app(self):
         config.save(replace(config.load(), enabled=False))
-        with patch.object(desktop, "status") as inspect, redirect_stdout(io.StringIO()) as output:
+        with patch.object(windows, "is_ready") as inspect, redirect_stdout(io.StringIO()) as output:
             self.assertEqual(cli.status(), 0)
         inspect.assert_not_called()
         self.assertEqual(output.getvalue(), "Profanity filter: off\n")
 
     def test_status_reports_actual_input_guard_not_just_saved_preference(self):
         for ready, expected in ((True, "on"), (False, "off (background input guard is not active)")):
-            with self.subTest(ready=ready), patch.object(desktop, "status", return_value=
-                    SimpleNamespace(code="source_active" if ready else "ordinary_source", ready=ready)), \
+            with self.subTest(ready=ready), patch.object(windows, "is_ready", return_value=ready), \
                     redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(cli.status(), 0)
                 self.assertEqual(output.getvalue(), f"Profanity filter: {expected}\n")
@@ -64,13 +60,29 @@ class CommandTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("mute_command_entry", Path(__file__).parents[1] / "run.py")
         entry = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(entry)
-        for name, enabled in (("on", True), ("enable", True), ("off", False), ("disable", False)):
-            with self.subTest(name=name), patch.object(cli, "switch", return_value=0) as switch:
-                self.assertEqual(entry.main([name]), 0)
-                switch.assert_called_once_with(enabled)
-        with patch.object(cli, "status", return_value=0) as status:
-            self.assertEqual(entry.main(["status"]), 0)
-            status.assert_called_once_with()
+        with patch.object(sys, "platform", "win32"):
+            for name, enabled in (("on", True), ("enable", True), ("off", False), ("disable", False)):
+                with self.subTest(name=name), patch.object(cli, "switch", return_value=0) as switch:
+                    self.assertEqual(entry.main([name]), 0)
+                    switch.assert_called_once_with(enabled)
+            with patch.object(cli, "status", return_value=0) as status:
+                self.assertEqual(entry.main(["status"]), 0)
+                status.assert_called_once_with()
+
+    def test_outside_windows_the_app_commands_point_to_the_c_programs_and_change_nothing(self):
+        before = config.config_path().read_bytes()
+        with patch.object(sys, "platform", "linux"), patch.object(cli, "switch") as switch, \
+                patch.object(cli, "status") as status:
+            for arguments in ((), ("settings",), ("on",), ("off",), ("status",), ("install",), ("uninstall",),
+                              ("doctor",), ("engine",), ("--intervention", "8")):
+                with self.subTest(arguments=arguments):
+                    code, output, errors = self.run_entry(*arguments)
+                    self.assertEqual((code, output), (2, ""))
+                    self.assertIn("build/stage/bin/profanity", errors)
+            self.assertEqual(self.run_entry("check", "assume"), (0, "Allowed.\n", ""))
+        switch.assert_not_called()
+        status.assert_not_called()
+        self.assertEqual(config.config_path().read_bytes(), before)
 
     def run_entry(self, *arguments):
         spec = importlib.util.spec_from_file_location("mute_command_entry", Path(__file__).parents[1] / "run.py")
@@ -142,7 +154,7 @@ class CommandTests(unittest.TestCase):
 
     def test_pause_uses_the_saved_length_or_the_given_minutes_and_resume_ends_it(self):
         config.save(replace(config.load(), pause_minutes=7))
-        with patch.object(gnome_modal, "try_hide") as hide, patch("time.time", return_value=1000.0):
+        with patch("time.time", return_value=1000.0):
             self.assertEqual(self.run_entry("pause"), (0, "Profanity filter: paused for 7 minutes\n", ""))
             self.assertEqual(config.load().paused_until, 1000.0 + 7 * 60)
             self.assertEqual(self.run_entry("pause", "1"), (0, "Profanity filter: paused for 1 minute\n", ""))
@@ -151,7 +163,6 @@ class CommandTests(unittest.TestCase):
                 with self.subTest(wrong=wrong):
                     self.assertEqual(self.run_entry(*wrong)[0], 2)
             self.assertEqual(config.load().paused_until, 1060.0)
-        self.assertEqual(hide.call_count, 2)
         self.assertEqual(self.run_entry("resume"), (0, "Profanity filter: pause ended\n", ""))
         self.assertEqual(config.load().paused_until, 0)
         self.assertTrue(config.load().enabled)
@@ -189,26 +200,6 @@ class CommandTests(unittest.TestCase):
                 self.assertIn("error", errors)
         code, output, _errors = self.run_entry("--version")
         self.assertEqual((code, output), (0, f"Mute {__version__}\n"))
-
-    def test_installed_launcher_preserves_paths_arguments_and_defaults_to_status(self):
-        with tempfile.TemporaryDirectory() as directory:
-            entry = Path(directory) / "an app's folder" / "run.py"
-            entry.parent.mkdir()
-            entry.write_text("import json,sys; print(json.dumps(sys.argv[1:]))\n")
-            target = Path(directory) / "bin/profanity"
-            install.install_cli(entry, target)
-            for arguments, expected in (([], ["status"]), (["off"], ["off"]),
-                                        (["a b", "$(literal)"], ["a b", "$(literal)"])):
-                result = subprocess.run([str(target), *arguments], capture_output=True, text=True, check=True)
-                self.assertEqual(json.loads(result.stdout), expected)
-
-    def test_installer_preserves_an_unrelated_existing_command(self):
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "profanity"
-            target.write_text("another command\n")
-            with self.assertRaises(ValueError):
-                install.install_cli(Path(directory) / "run.py", target)
-            self.assertEqual(target.read_text(), "another command\n")
 
 
 if __name__ == "__main__":

@@ -219,9 +219,7 @@ export default class MuteProfanityExtension extends Extension {
         this.Hide();
         try {
             // Pass argv directly: installation paths are never shell code.
-            // Installations up to 0.3 name a Python script; later ones the program itself.
-            const command = entry.endsWith('.py') ? ['/usr/bin/python3', entry, 'pause'] : [entry, 'pause'];
-            const process = Gio.Subprocess.new(command,
+            const process = Gio.Subprocess.new([entry, 'pause'],
                 Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
             process.wait_async(null, (source, result) => {
                 try {

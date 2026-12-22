@@ -66,8 +66,7 @@ def main(argv=None):
                    "--windowed", "--noupx", "--name", "Mute", "--distpath", str(output),
                    "--workpath", str(work / "work"), "--specpath", str(work),
                    "--paths", str(source)]
-        for module in ("gi", "dbus", "mute_profanity.ui", "mute_profanity.engine",
-                       "mute_profanity.desktop", "mute_profanity.install", "mute_profanity.gnome_modal"):
+        for module in ("gi", "dbus"):
             command.extend(("--exclude-module", module))
         for module in ("tkinter", "tkinter.ttk", "ctypes.wintypes", "winsound", "winreg"):
             command.extend(("--hidden-import", module))

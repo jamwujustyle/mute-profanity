@@ -1,4 +1,8 @@
-"""English command-line controls, independent of the settings window."""
+"""English command-line controls, independent of the settings window.
+
+`switch` and `status` talk to the Windows app. Everything else works on the
+saved files, on any system; the Linux programs watch those files themselves.
+"""
 
 from dataclasses import replace
 import sys
@@ -12,7 +16,7 @@ from .wordlists import WordLists
 
 
 def _notify_backend() -> None:
-    """Linux watches the settings file; the Windows guard needs a nudge."""
+    """The Windows guard needs a nudge; the Linux engine watches the settings file."""
     if sys.platform == "win32":
         from .windows import refresh
         refresh()
@@ -20,13 +24,7 @@ def _notify_backend() -> None:
 
 def switch(enabled: bool) -> int:
     config.save(replace(config.load(), enabled=enabled, paused_until=0))
-    if sys.platform == "win32":
-        from .windows_app import main
-    else:
-        from .gnome_modal import try_hide
-        from .desktop import main
-        if not enabled:
-            try_hide()
+    from .windows_app import main
     result = main("enable" if enabled else "disable")
     if result == 0:
         print(f"Profanity filter: {'on' if enabled else 'off'}")
@@ -42,17 +40,8 @@ def status() -> int:
         until = time.strftime("%H:%M", time.localtime(settings.paused_until))
         print(f"Profanity filter: paused until {until}")
         return 0
-    if sys.platform == "win32":
-        from .windows import is_ready
-        ready = is_ready()
-    else:
-        from .desktop import status as desktop_status
-        state = desktop_status()
-        if state.code == "unavailable":
-            print("Profanity filter: unavailable (desktop input service is not ready)")
-            return 1
-        ready = state.ready
-    print("Profanity filter: on" if ready else
+    from .windows import is_ready
+    print("Profanity filter: on" if is_ready() else
           "Profanity filter: off (background input guard is not active)")
     return 0
 
@@ -69,11 +58,7 @@ def pause(arguments=()) -> int:
             print("Usage: profanity pause [MINUTES], from 1 to 1440.", file=sys.stderr)
             return 2
     config.save(replace(settings, paused_until=time.time() + minutes * 60))
-    if sys.platform == "win32":
-        _notify_backend()
-    else:
-        from .gnome_modal import try_hide
-        try_hide()
+    _notify_backend()
     print(f"Profanity filter: paused for {minutes} {'minute' if minutes == 1 else 'minutes'}")
     return 0
 

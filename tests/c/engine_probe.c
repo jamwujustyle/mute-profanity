@@ -3,13 +3,24 @@
    This is the same engine code as build/mute-engine, built without its main
    function. It answers one-line questions on standard input so that
    tests/test_ibus_integration.py can read what the engine holds (the tracked
-   word, the cooldown) while it drives a real IBus input context. The
-   installed engine has none of this. It never shows a window or calls the
+   word, the cooldown) while it drives a real IBus input context, and counts
+   the key events it is asked about for tools/test-chrome.py. The installed
+   engine has none of this. It never shows a window or calls the
    desktop: the cooldown display is switched off. */
 #define MUTE_ENGINE_NO_MAIN
 #include "../../src/linux/engine.c"
 
 static GMainLoop *probe_loop;
+static guint probe_keys;       /* key events the engine was asked about since the last "keys" question */
+static gboolean probe_return;  /* whether Return was among them */
+
+static gboolean probe_process_key_event(IBusEngine *engine, guint keyval, guint keycode, guint state)
+{
+    probe_keys++;
+    if (keyval == IBUS_KEY_Return)
+        probe_return = TRUE;
+    return mute_engine_process_key_event(engine, keyval, keycode, state);
+}
 
 static void put_hex(GString *out, const char *bytes)
 {
@@ -49,6 +60,12 @@ static gboolean probe_input(GIOChannel *channel, GIOCondition condition, gpointe
         GString *answer = g_string_new(NULL);
         if (!strcmp(line, "state")) {
             describe(answer);
+        } else if (!strcmp(line, "keys")) {
+            /* How many key events arrived since this was last asked, and whether Return was one. */
+            g_string_append_printf(answer, "{\"count\": %u, \"return\": %s}", probe_keys,
+                                   probe_return ? "true" : "false");
+            probe_keys = 0;
+            probe_return = FALSE;
         } else if (!strcmp(line, "cancel")) {
             mute_cooldown_cancel(&runtime.cooldown);
             g_string_append(answer, "ok");
@@ -89,6 +106,9 @@ static gboolean probe_input(GIOChannel *channel, GIOCondition condition, gpointe
 static void probe_ready(GMainLoop *loop)
 {
     probe_loop = loop;
+    /* Count the key events on their way into the engine's own handler. */
+    IBusEngineClass *engine_class = IBUS_ENGINE_CLASS(g_type_class_ref(mute_engine_get_type()));
+    engine_class->process_key_event = probe_process_key_event;
     GIOChannel *channel = g_io_channel_unix_new(0);
     g_io_add_watch(channel, G_IO_IN | G_IO_HUP | G_IO_ERR, probe_input, NULL);
     g_io_channel_unref(channel);

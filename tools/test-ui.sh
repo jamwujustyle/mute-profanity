@@ -1,22 +1,19 @@
 #!/usr/bin/env bash
-# Display GTK preferences only inside a temporary virtual X server.
+# Display the settings and cooldown windows only inside a temporary virtual X server.
 #
-# The Python window is checked by default. To check the C window, build it
-# with `make linux` and name its probe:
-#     MUTE_SETTINGS_PROBE=build/settings-probe tools/test-ui.sh
+# Build the programs first (`make linux`); `make check-settings` does both.
+# The windows are driven through their probe, build/settings-probe unless
+# MUTE_SETTINGS_PROBE names another build of it:
+#     MUTE_SETTINGS_PROBE=build/sanitize/settings-probe tools/test-ui.sh
 set -euo pipefail
 
 task_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-checks=test_ui.py
-if [[ -n "${MUTE_SETTINGS_PROBE:-}" ]]; then
-    MUTE_SETTINGS_PROBE=$(realpath -- "$MUTE_SETTINGS_PROBE")
-    if [[ ! -x "$MUTE_SETTINGS_PROBE" ]]; then
-        printf 'The settings probe %s is missing; run `make linux` first.\n' "$MUTE_SETTINGS_PROBE" >&2
-        exit 1
-    fi
-    export MUTE_SETTINGS_PROBE
-    checks=test_settings_window.py
+MUTE_SETTINGS_PROBE=$(realpath -m -- "${MUTE_SETTINGS_PROBE:-$task_root/build/settings-probe}")
+if [[ ! -x "$MUTE_SETTINGS_PROBE" ]]; then
+    printf 'The settings probe %s is missing; run `make linux` first.\n' "$MUTE_SETTINGS_PROBE" >&2
+    exit 1
 fi
+export MUTE_SETTINGS_PROBE
 for dependency in xvfb-run timeout /usr/bin/python3; do
     if ! command -v "$dependency" >/dev/null 2>&1; then
         printf 'Missing system dependency: %s\n' "$dependency" >&2
@@ -39,5 +36,5 @@ mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR
 chmod 700 "$XDG_RUNTIME_DIR"
 cd -- "$task_root"
 timeout --signal=TERM --kill-after=2s 60s xvfb-run -a /usr/bin/python3 -m unittest \
-    discover -s tests -p "$checks" -v
+    discover -s tests -p test_settings_window.py -v
 printf 'Preferences screenshot: %s\n' "$MUTE_GTK_SCREENSHOT"

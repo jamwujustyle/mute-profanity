@@ -4,7 +4,6 @@
 Run through the private runner, which supplies the buses and folders:
 
     tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py build/mute-engine
-    tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py /usr/bin/python3 run.py engine --ibus
 
 The engine is started, used for a few ordinary words through a real input
 context, then left alone for five seconds. Memory comes from the kernel's
