@@ -545,13 +545,13 @@ def compare_policy(helper: Path, rng: random.Random, rounds: int) -> int:
     """Random key and mouse sequences through the Windows policy, in Python and in C."""
     import types
 
-    from mute_profanity import windows
+    from mute_profanity import policy
 
     kinds = ["text", "modifier", "boundary", "backspace", "navigation", "dead", "unknown"]
     clock = types.SimpleNamespace(wall=1000.0)
-    real_time = windows.time
+    real_time = policy.time
     # The Python policy reads the clock itself when rules change; give it the simulated one.
-    windows.time = types.SimpleNamespace(time=lambda: clock.wall)
+    policy.time = types.SimpleNamespace(time=lambda: clock.wall)
     batch = Batch()
     words_pool = PROFANE + INNOCENT
 
@@ -579,7 +579,7 @@ def compare_policy(helper: Path, rng: random.Random, rounds: int) -> int:
     try:
         for _ in range(rounds):
             settings = rules()
-            controller = windows.Controller(settings, core.Matcher(settings))
+            controller = policy.Controller(settings, core.Matcher(settings))
             send_rules(settings)
             batch.add("knew\t", "ok")
             now, focus = 50.0, 1
@@ -618,15 +618,15 @@ def compare_policy(helper: Path, rng: random.Random, rounds: int) -> int:
                                  can_erase=rng.random() < 0.93, emergency=rng.random() < 0.01)
                     where = None if rng.random() < 0.03 else focus
                     now += rng.choice([0.03, 0.08, 0.2])
-                    event = windows.KeyEvent(text=typed, key=kind,
-                                             focus=None if where is None else (where, where + 1, where + 2), **flags)
+                    event = policy.KeyEvent(text=typed, key=kind,
+                                            focus=None if where is None else (where, where + 1, where + 2), **flags)
                     decision = controller.process(event, now=now, wall_time=clock.wall)
                     bits = (flags["down"] | flags["shortcut"] << 1 | flags["injected"] << 2 | flags["private"] << 3
                             | flags["can_erase"] << 4 | flags["emergency"] << 5)
                     batch.add(f"key\t{text_hex(typed)}\t{kinds.index(kind)}\t{'-' if where is None else where}"
                               f"\t{bits}\t{now!r}\t{clock.wall!r}", state(decision, controller), f"{kind} {typed!r}")
     finally:
-        windows.time = real_time
+        policy.time = real_time
     keep = [index for index, expected in enumerate(batch.expected) if expected is not None]
 
     def only_compared(_operation: str, answer: str) -> str:
