@@ -23,7 +23,7 @@ body:
     attributes:
       label: Mute and system version
       description: What `profanity --version` prints, and your Ubuntu/GNOME or Windows version.
-      placeholder: Mute 0.3.0, Ubuntu 26.04, GNOME 50
+      placeholder: Mute 0.4.0, Ubuntu 26.04, GNOME 50
   - type: textarea
     id: doctor
     attributes:

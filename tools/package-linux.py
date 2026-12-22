@@ -1,65 +1,96 @@
 #!/usr/bin/env python3
-"""Build the portable Linux source archive without repository or build files."""
+"""Pack the staged Linux app into the release download.
+
+    make stage CFLAGS=-O2
+    tools/package-linux.py
+
+`build/stage` is the app as a folder that installs itself. This writes it to
+`release/Mute-Linux-<architecture>.tar.gz`, the file `install.sh` downloads.
+Only the files named here are packed, whatever else the folder holds.
+"""
 
 import argparse
+import gzip
+import io
 from pathlib import Path
-import stat
-import zipfile
-
+import struct
+import tarfile
 
 ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE_ROOT = "Mute-Linux"
-REQUIRED_FILES = ("run.py", "README.md", "LICENSE", "install-linux.sh")
-OPTIONAL_FILES = ("BUILDING.md",)
+PROGRAMS = ("bin/profanity", "bin/mute-engine", "bin/mute-settings")
+OTHER_FILES = ("assets/mute-profanity.svg", "assets/gnome-extension/metadata.json",
+               "assets/gnome-extension/extension.js", "README.md", "LICENSE")
+# The processors a download exists for, by the machine number in a program's header.
+ARCHITECTURES = {62: "x86_64", 183: "aarch64"}
+# One fixed date for every entry, so the same programs always give the same file.
+TIMESTAMP = 946684800  # 1 January 2000
 
 
-def release_files(source: Path) -> list[Path]:
-    """Select application files explicitly; never follow links into private data."""
-    source = Path(source)
+def architecture(program: Path) -> str:
+    """The processor a compiled program is for, read from its ELF header."""
+    with Path(program).open("rb") as file:
+        header = file.read(20)
+    if len(header) < 20 or header[:4] != b"\x7fELF":
+        raise ValueError(f"Not a compiled program: {Path(program).name}")
+    byte_order = "<" if header[5] == 1 else ">"
+    machine = struct.unpack(byte_order + "H", header[18:20])[0]
+    if machine not in ARCHITECTURES:
+        raise ValueError(f"No download exists for the processor of {Path(program).name} (machine {machine})")
+    return ARCHITECTURES[machine]
+
+
+def release_files(stage: Path) -> list[Path]:
+    """The files of the download; each must be an ordinary file, never a link."""
+    stage = Path(stage)
     result = []
-    for name in REQUIRED_FILES:
-        path = source / name
+    for name in (*PROGRAMS, *OTHER_FILES):
+        path = stage / name
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Missing regular application file: {name}")
+        if any(parent.is_symlink() for parent in path.parents if stage in parent.parents or parent == stage):
+            raise ValueError(f"A folder of {name} is a link")
         result.append(path)
-    for name in OPTIONAL_FILES:
-        path = source / name
-        if path.is_file() and not path.is_symlink():
-            result.append(path)
-    for directory, pattern in (("mute_profanity", "*.py"), ("assets", "*")):
-        base = source / directory
-        if base.is_symlink() or not base.is_dir():
-            raise ValueError(f"Missing regular application directory: {directory}")
-        for path in sorted(base.rglob(pattern)):
-            relative = path.relative_to(source)
-            if any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
-                continue
-            if path.is_symlink() or not path.is_file() or path.suffix in (".pyc", ".pyo"):
-                continue
-            # A linked parent must not make an otherwise ordinary file distributable.
-            if any(parent.is_symlink() for parent in path.parents if parent != source and source in parent.parents):
-                continue
-            result.append(path)
-    if source / "mute_profanity/__init__.py" not in result:
-        raise ValueError("Missing application package: mute_profanity/__init__.py")
+    if len({architecture(stage / name) for name in PROGRAMS}) != 1:
+        raise ValueError("The programs are built for different processors")
     return result
 
 
-def package(source: Path, output: Path) -> Path:
-    source, output = Path(source), Path(output)
-    files = release_files(source)
+def staged_architecture(stage: Path) -> str:
+    return architecture(Path(stage) / PROGRAMS[0])
+
+
+def package(stage: Path, output: Path) -> Path:
+    stage, output = Path(stage), Path(output)
+    files = release_files(stage)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
+
+    def entry(name: str, mode: int, kind: bytes, size: int = 0) -> tarfile.TarInfo:
+        info = tarfile.TarInfo(name)
+        info.mode, info.type, info.size, info.mtime = mode, kind, size, TIMESTAMP
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        return info
+
     try:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-            for path in files:
-                relative = path.relative_to(source)
-                info = zipfile.ZipInfo(f"{ARCHIVE_ROOT}/{relative.as_posix()}", date_time=(1980, 1, 1, 0, 0, 0))
-                info.create_system = 3
-                mode = 0o755 if relative.as_posix() == "install-linux.sh" else 0o644
-                info.external_attr = (stat.S_IFREG | mode) << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                archive.writestr(info, path.read_bytes())
+        with temporary.open("wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as compressed:
+                with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+                    folders = {ARCHIVE_ROOT}
+                    for path in files:
+                        parent = path.relative_to(stage).parent
+                        while parent != Path("."):
+                            folders.add(f"{ARCHIVE_ROOT}/{parent.as_posix()}")
+                            parent = parent.parent
+                    for folder in sorted(folders):
+                        archive.addfile(entry(folder, 0o755, tarfile.DIRTYPE))
+                    for path in sorted(files, key=lambda item: item.relative_to(stage).as_posix()):
+                        relative = path.relative_to(stage).as_posix()
+                        content = path.read_bytes()
+                        mode = 0o755 if relative in PROGRAMS else 0o644
+                        archive.addfile(entry(f"{ARCHIVE_ROOT}/{relative}", mode, tarfile.REGTYPE, len(content)),
+                                        io.BytesIO(content))
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
@@ -67,10 +98,15 @@ def package(source: Path, output: Path) -> Path:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "release/Mute-Linux.zip")
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--stage", type=Path, default=ROOT / "build/stage", help="the folder written by `make stage`")
+    parser.add_argument("--output", type=Path, help="default: release/Mute-Linux-<architecture>.tar.gz")
     args = parser.parse_args(argv)
-    output = package(ROOT, args.output)
+    try:
+        output = args.output or ROOT / f"release/Mute-Linux-{staged_architecture(args.stage)}.tar.gz"
+        output = package(args.stage, output)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Linux package: {error}\nRun `make stage CFLAGS=-O2` first.\n")
     print(f"Created {output}")
     return 0
 

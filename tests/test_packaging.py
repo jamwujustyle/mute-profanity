@@ -2,8 +2,11 @@ import importlib.util
 import hashlib
 import os
 from pathlib import Path
-import stat
+import shutil
+import struct
 import subprocess
+import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -18,61 +21,109 @@ build_windows = importlib.util.module_from_spec(windows_spec)
 windows_spec.loader.exec_module(build_windows)
 
 
-class PackagingTests(unittest.TestCase):
-    def source(self, root):
-        for name in package_linux.REQUIRED_FILES:
-            (root / name).write_text(name, encoding="utf-8")
-        (root / "mute_profanity").mkdir()
-        (root / "mute_profanity/__init__.py").write_text("", encoding="utf-8")
-        (root / "mute_profanity/core.py").write_text("# core\n", encoding="utf-8")
-        (root / "assets").mkdir()
-        (root / "assets/icon.svg").write_text("<svg/>", encoding="utf-8")
+def program(machine=62, *, little=True) -> bytes:
+    """The start of a compiled program for one processor; enough for the packager to read."""
+    order = "<" if little else ">"
+    return b"\x7fELF\x02" + (b"\x01" if little else b"\x02") + b"\x01" + bytes(9) + struct.pack(order + "HH", 2, machine) \
+        + b"synthetic program"
 
-    def test_archive_selects_only_application_files_and_executable_launcher(self):
+
+class PackagingTests(unittest.TestCase):
+    def stage(self, root, machine=62):
+        for name in package_linux.PROGRAMS:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(program(machine))
+        for name in package_linux.OTHER_FILES:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(name, encoding="utf-8")
+        return root
+
+    def test_archive_holds_exactly_the_app_with_runnable_programs(self):
         with tempfile.TemporaryDirectory(prefix="Mute package ") as directory:
-            root = Path(directory)
-            self.source(root)
-            for name in (".git/config", "private/key", "tests/test_secret.py", "tools/debug.py",
-                         "mute_profanity/__pycache__/secret.pyc", "mute_profanity/.local.py",
-                         "assets/.private/secret.txt", "assets/cache.pyc"):
+            root = self.stage(Path(directory) / "stage")
+            for name in (".git/config", "private/key", "bin/engine-probe", "bin/.hidden", "assets/.private/secret.txt",
+                         "assets/gnome-extension/bridge.json", "VERIFICATION.md", "run.py"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("PRIVATE", encoding="utf-8")
-            output = root / "release/Mute-Linux.zip"
+            output = Path(directory) / "release/Mute-Linux-x86_64.tar.gz"
             package_linux.package(root, output)
-            with zipfile.ZipFile(output) as archive:
-                expected = {*package_linux.REQUIRED_FILES, "mute_profanity/__init__.py",
-                            "mute_profanity/core.py", "assets/icon.svg"}
-                self.assertEqual(set(archive.namelist()), {f"Mute-Linux/{name}" for name in expected})
-                mode = archive.getinfo("Mute-Linux/install-linux.sh").external_attr >> 16
-                self.assertEqual(stat.S_IMODE(mode), 0o755)
-                self.assertTrue(all(b"PRIVATE" not in archive.read(name) for name in archive.namelist()))
+            with tarfile.open(output) as archive:
+                members = {member.name: member for member in archive.getmembers()}
+                files = {name for name, member in members.items() if member.isfile()}
+                expected = {*package_linux.PROGRAMS, *package_linux.OTHER_FILES}
+                self.assertEqual(files, {f"Mute-Linux/{name}" for name in expected})
+                self.assertEqual({name for name, member in members.items() if member.isdir()},
+                                 {"Mute-Linux", "Mute-Linux/bin", "Mute-Linux/assets", "Mute-Linux/assets/gnome-extension"})
+                self.assertEqual(len(members), len(files) + 4, "Only files and folders belong in the download")
+                for name, member in members.items():
+                    wanted = 0o755 if member.isdir() or name.removeprefix("Mute-Linux/") in package_linux.PROGRAMS else 0o644
+                    self.assertEqual(member.mode, wanted, name)
+                    self.assertEqual((member.uid, member.gid, member.uname, member.gname), (0, 0, "", ""))
+                self.assertTrue(all(b"PRIVATE" not in archive.extractfile(name).read() for name in files))
+                self.assertEqual(archive.extractfile("Mute-Linux/bin/profanity").read(), program())
             original = output.read_bytes()
+            for name in package_linux.PROGRAMS:
+                os.utime(root / name, (1, 1))
             package_linux.package(root, output)
-            self.assertEqual(original, output.read_bytes())
+            self.assertEqual(original, output.read_bytes(), "The same programs must give the same download")
+
+    def test_download_is_named_after_the_processor_of_its_programs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for machine, name in ((62, "x86_64"), (183, "aarch64")):
+                with self.subTest(name=name):
+                    root = self.stage(Path(directory) / name, machine)
+                    self.assertEqual(package_linux.staged_architecture(root), name)
+            root = Path(directory) / "x86_64"
+            (root / "bin/mute-engine").write_bytes(program(183))
+            with self.assertRaisesRegex(ValueError, "different processors"):
+                package_linux.package(root, Path(directory) / "mixed.tar.gz")
+            (root / "bin/mute-engine").write_bytes(program(243))
+            with self.assertRaisesRegex(ValueError, "No download exists for the processor"):
+                package_linux.package(root, Path(directory) / "other.tar.gz")
+            (root / "bin/mute-engine").write_text("#!/bin/sh\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Not a compiled program"):
+                package_linux.package(root, Path(directory) / "script.tar.gz")
+            self.assertEqual(package_linux.architecture(self.write(Path(directory) / "big", program(62, little=False))),
+                             "x86_64")
+
+    def write(self, path, content):
+        path.write_bytes(content)
+        return path
 
     @unittest.skipUnless(hasattr(os, "symlink"), "symlinks unavailable")
-    def test_archive_excludes_symlinks_and_requires_regular_entry_files(self):
+    def test_archive_refuses_links_and_missing_files(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.source(root)
-            (root / "secret.txt").write_text("PRIVATE", encoding="utf-8")
-            (root / "assets/link.txt").symlink_to(root / "secret.txt")
-            self.assertNotIn(root / "assets/link.txt", package_linux.release_files(root))
-            (root / "run.py").unlink()
-            (root / "run.py").symlink_to(root / "secret.txt")
-            with self.assertRaises(ValueError):
-                package_linux.package(root, root / "release.zip")
+            root = self.stage(Path(directory) / "stage")
+            secret = Path(directory) / "secret.txt"
+            secret.write_text("PRIVATE", encoding="utf-8")
+            (root / "LICENSE").unlink()
+            (root / "LICENSE").symlink_to(secret)
+            with self.assertRaisesRegex(ValueError, "LICENSE"):
+                package_linux.package(root, Path(directory) / "link.tar.gz")
+            (root / "LICENSE").unlink()
+            with self.assertRaisesRegex(ValueError, "LICENSE"):
+                package_linux.package(root, Path(directory) / "missing.tar.gz")
+            (root / "LICENSE").write_text("LICENSE", encoding="utf-8")
+            elsewhere = self.stage(Path(directory) / "elsewhere")
+            shutil.rmtree(root / "bin")
+            (root / "bin").symlink_to(elsewhere / "bin")
+            with self.assertRaisesRegex(ValueError, "is a link"):
+                package_linux.package(root, Path(directory) / "folder.tar.gz")
+            self.assertEqual(sorted(path.name for path in Path(directory).glob("*.tar.gz*")), [])
 
-    def test_build_instructions_are_optional_and_verification_history_is_excluded(self):
+    def test_command_line_reports_a_missing_stage(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.source(root)
-            (root / "BUILDING.md").write_text("Build instructions", encoding="utf-8")
-            (root / "VERIFICATION.md").write_text("Operational history", encoding="utf-8")
-            selected = package_linux.release_files(root)
-            self.assertIn(root / "BUILDING.md", selected)
-            self.assertNotIn(root / "VERIFICATION.md", selected)
+            result = subprocess.run([sys.executable, str(ROOT / "tools/package-linux.py"), "--stage", directory],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("make stage", result.stderr)
+            root = self.stage(Path(directory) / "stage", 183)
+            output = Path(directory) / "out/app.tar.gz"
+            result = subprocess.run([sys.executable, str(ROOT / "tools/package-linux.py"), "--stage", str(root),
+                                     "--output", str(output)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(output.is_file())
 
     def test_windows_archive_contains_only_executable_and_delivery_files(self):
         with tempfile.TemporaryDirectory(prefix="Mute Windows package ") as directory:

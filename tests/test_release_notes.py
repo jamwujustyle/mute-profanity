@@ -12,11 +12,24 @@ spec.loader.exec_module(release_notes)
 
 
 class ReleaseNotesTests(unittest.TestCase):
-    def tree(self, root: Path, *, version="1.2.3", changelog="# Changelog\n\n## 1.2.3 — today\n\n- Fixed it.\n"):
+    def tree(self, root: Path, *, version="1.2.3", c_version=None,
+             changelog="# Changelog\n\n## 1.2.3 — today\n\n- Fixed it.\n"):
         (root / "mute_profanity").mkdir()
         (root / "mute_profanity/__init__.py").write_text(f'"""App."""\n\n__version__ = "{version}"\n', encoding="utf-8")
+        (root / "src/core").mkdir(parents=True)
+        (root / "src/core/version.h").write_text(f'#define MUTE_VERSION "{c_version or version}"\n', encoding="utf-8")
         (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
         return root
+
+    def test_the_windows_app_and_the_linux_programs_state_one_version(self):
+        self.assertEqual(release_notes.code_version(), __version__)
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.tree(Path(directory), c_version="1.2.4")
+            with self.assertRaisesRegex(ValueError, "versions disagree"):
+                release_notes.notes("v1.2.3", "someone/fork", root)
+            (root / "src/core/version.h").write_text("/* no version */\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "does not state a version"):
+                release_notes.notes("v1.2.3", "someone/fork", root)
 
     def test_section_is_cut_at_the_next_version(self):
         changelog = "# Changelog\n\n## 1.2.3 — today\n\n### Fixed\n\n- One.\n\n## 1.2.2\n\n- Older.\n"

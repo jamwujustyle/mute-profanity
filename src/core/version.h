@@ -3,6 +3,6 @@
 #ifndef MUTE_VERSION_H
 #define MUTE_VERSION_H
 
-#define MUTE_VERSION "0.3.0"
+#define MUTE_VERSION "0.4.0"
 
 #endif
