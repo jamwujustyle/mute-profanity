@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../core/commands.h"
 #include "../core/config.h"
 #include "../core/files.h"
 #include "../core/matcher.h"
@@ -96,11 +97,8 @@ static int command_status(void)
         return 0;
     }
     if (paused_until > mute_wall_clock()) {
-        char until[16] = "";
-        time_t moment = (time_t)paused_until;
-        struct tm local;
-        if (localtime_r(&moment, &local))
-            strftime(until, sizeof(until), "%H:%M", &local);
+        char until[6];
+        mute_clock_text(paused_until, until);
         printf("Profanity filter: paused until %s\n", until);
         return 0;
     }
@@ -118,207 +116,21 @@ static int command_status(void)
     return status;
 }
 
-static int command_pause(int count, char **arguments)
-{
-    mute_settings settings;
-    mute_settings_load(&settings);
-    long minutes = settings.pause_minutes;
-    if (count) {
-        char *end = NULL;
-        errno = 0;
-        minutes = strtol(arguments[0], &end, 10);
-        if (count > 1 || errno || !*arguments[0] || *end || minutes < 1 || minutes > 1440) {
-            fputs("Usage: profanity pause [MINUTES], from 1 to 1440.\n", stderr);
-            mute_settings_free(&settings);
-            return 2;
-        }
-    }
-    settings.paused_until = mute_wall_clock() + (double)minutes * 60;
-    int status = 0;
-    save_or_warn(&settings, &status);
-    mute_settings_free(&settings);
-    if (status)
-        return status;
-    mute_modal_hide();
-    printf("Profanity filter: paused for %ld %s\n", minutes, minutes == 1 ? "minute" : "minutes");
-    return 0;
-}
+/* ---- the commands every system shares ---- */
 
-static int command_resume(void)
+static int command_shared(const char *command, int count, char **arguments, bool reset)
 {
-    mute_settings settings;
-    mute_settings_load(&settings);
-    settings.paused_until = 0;
-    int status = 0;
-    save_or_warn(&settings, &status);
-    if (!status)
-        puts(settings.enabled ? "Profanity filter: pause ended" : "Profanity filter: pause ended; the filter itself is off");
-    mute_settings_free(&settings);
+    mute_command_io io = {.program = "profanity"};
+    int status = mute_command_run(&io, command, count, arguments, reset);
+    if (io.err.length)
+        fputs(io.err.data, stderr);
+    if (io.out.length)
+        fputs(io.out.data, stdout);
+    /* A pause that was just saved also ends a cooldown that is on screen. */
+    if (!status && !strcmp(command, "pause"))
+        mute_modal_hide();
+    mute_command_io_free(&io);
     return status;
-}
-
-/* ---- words ---- */
-
-/* Say what the current rules would do with a word. Nothing is saved. */
-static int command_check(int count, char **arguments)
-{
-    GString *joined = g_string_new(NULL);
-    for (int index = 0; index < count; index++)
-        g_string_append_printf(joined, "%s%s", index ? " " : "", arguments[index]);
-    g_strstrip(joined->str);
-    if (!*joined->str || !mute_utf8_valid(joined->str, strlen(joined->str))) {
-        fputs("Usage: profanity check WORD\n", stderr);
-        g_string_free(joined, TRUE);
-        return 2;
-    }
-    mute_settings settings;
-    mute_settings_load(&settings);
-    char *directory = mute_wordlist_dir();
-    mute_wordlists *lists = mute_wordlists_new(directory);
-    mute_wordlists_reload(lists);
-    mute_matcher *matcher = mute_matcher_new(&settings, lists);
-    mute_text text = {0};
-    mute_utf8_decode(joined->str, strlen(joined->str), &text);
-    mute_verdict verdict = mute_judge(matcher, &settings, text.data, text.length);
-    int status = 0;
-    if (!verdict.match) {
-        puts("Allowed.");
-    } else {
-        char *rule = mute_tr_rule(MUTE_LANGUAGE_EN, verdict.match);
-        printf("Blocked %s (%s).\n", verdict.immediate ? "immediately" : "when the word ends", rule);
-        free(rule);
-        status = 1;
-    }
-    mute_text_free(&text);
-    mute_matcher_free(matcher);
-    mute_wordlists_free(lists);
-    free(directory);
-    mute_settings_free(&settings);
-    g_string_free(joined, TRUE);
-    return status;
-}
-
-/* The case-folded form by which a saved word is compared. Allocated. */
-static char *folded(const char *word)
-{
-    mute_text decoded = {0}, lowered = {0};
-    mute_utf8_decode(word, strlen(word), &decoded);
-    mute_casefold(decoded.data, decoded.length, &lowered);
-    char *result = mute_utf8_string(lowered.data, lowered.length);
-    mute_text_free(&decoded);
-    mute_text_free(&lowered);
-    return result;
-}
-
-/* The saved words that are not among `words`, followed by `words` when `add` is set. */
-static GPtrArray *edited_list(char **saved, size_t saved_count, char **words, size_t word_count, bool add)
-{
-    GPtrArray *result = g_ptr_array_new();
-    for (size_t index = 0; index < saved_count; index++) {
-        char *key = folded(saved[index]);
-        bool named = false;
-        for (size_t word = 0; word < word_count && !named; word++)
-            named = !strcmp(key, words[word]);
-        free(key);
-        if (!named)
-            g_ptr_array_add(result, saved[index]);
-    }
-    for (size_t word = 0; add && word < word_count; word++)
-        g_ptr_array_add(result, words[word]);
-    return result;
-}
-
-/* allow, block or forget words in the two personal lists. */
-static int command_edit_words(const char *action, int count, char **arguments)
-{
-    for (int index = 0; index < count; index++)
-        if (!mute_utf8_valid(arguments[index], strlen(arguments[index])))
-            count = 0;
-    bool allow = !strcmp(action, "allow"), block = !strcmp(action, "block");
-    char **words = NULL;
-    size_t word_count = 0;
-    mute_word_issue issue = mute_words_clean((const char *const *)arguments, (size_t)count, !allow, &words, &word_count);
-    if (issue != MUTE_WORD_OK) {
-        fprintf(stderr, "%s Usage: profanity %s WORD...\n", mute_tr(MUTE_LANGUAGE_EN, mute_tr_word_issue(issue)), action);
-        return 2;
-    }
-    if (!word_count) {
-        fprintf(stderr, "Usage: profanity %s WORD...\n", action);
-        mute_words_free(words, word_count);
-        return 2;
-    }
-    mute_settings settings;
-    mute_settings_load(&settings);
-    GPtrArray *allowed = edited_list(settings.allow_words, settings.allow_count, words, word_count, allow);
-    GPtrArray *blocked = edited_list(settings.extra_words, settings.extra_count, words, word_count, block);
-    int status = 0;
-    if (allowed->len > MUTE_MAX_WORDS || blocked->len > MUTE_MAX_WORDS) {
-        fprintf(stderr, "%s\n", mute_tr(MUTE_LANGUAGE_EN, MUTE_T_WORD_TOO_MANY));
-        status = 1;
-    } else {
-        mute_settings updated;
-        mute_settings_copy(&updated, &settings);
-        mute_settings_set_words(&updated.allow_words, &updated.allow_count, (const char *const *)allowed->pdata, allowed->len);
-        mute_settings_set_words(&updated.extra_words, &updated.extra_count, (const char *const *)blocked->pdata, blocked->len);
-        save_or_warn(&updated, &status);
-        mute_settings_free(&updated);
-        if (!status) {
-            printf("%s", allow ? "Allowed: " : block ? "Blocked: " : "Removed from both lists: ");
-            for (size_t index = 0; index < word_count; index++)
-                printf("%s%s", index ? ", " : "", words[index]);
-            putchar('\n');
-        }
-    }
-    g_ptr_array_free(allowed, TRUE);
-    g_ptr_array_free(blocked, TRUE);
-    mute_settings_free(&settings);
-    mute_words_free(words, word_count);
-    return status;
-}
-
-static void print_list(const char *title, char **words, size_t count)
-{
-    printf("%s", title);
-    for (size_t index = 0; index < count; index++)
-        printf("%s%s", index ? ", " : "", words[index]);
-    puts(count ? "" : "none");
-}
-
-static int command_words(void)
-{
-    mute_settings settings;
-    mute_settings_load(&settings);
-    print_list("Allowed words: ", settings.allow_words, settings.allow_count);
-    print_list("Blocked words: ", settings.extra_words, settings.extra_count);
-    mute_settings_free(&settings);
-    return 0;
-}
-
-static int command_stats(bool reset)
-{
-    mute_settings settings;
-    mute_settings_load(&settings);
-    bool counting = settings.track_stats;
-    mute_settings_free(&settings);
-    if (reset) {
-        mute_stats_reset(counting, mute_day_today());
-        puts("Counters were reset.");
-        return 0;
-    }
-    if (!counting)
-        puts("Counting is turned off in Settings.");
-    mute_stats_summary summary;
-    mute_stats_summary_for(mute_day_today(), &summary);
-    if (!summary.since[0]) {
-        puts("No reactions have been counted yet.");
-        return 0;
-    }
-    printf("Reactions today: %ld\n", summary.today);
-    printf("Last 7 days: %ld\n", summary.week);
-    printf("Total since %s: %ld\n", summary.since, summary.total);
-    printf("Days without a reaction: %ld\n", summary.clean_days);
-    printf("Longest clean run: %ld %s\n", summary.best_clean_days, summary.best_clean_days == 1 ? "day" : "days");
-    return 0;
 }
 
 /* ---- settings and doctor ---- */
@@ -417,9 +229,7 @@ int main(int argc, char **argv)
         g_free(message);
         return status;
     }
-    bool takes_words = !strcmp(command, "pause") || !strcmp(command, "check") || !strcmp(command, "allow")
-                       || !strcmp(command, "block") || !strcmp(command, "forget");
-    if (count && !takes_words) {
+    if (count && !mute_command_takes_words(command)) {
         gchar *message = g_strdup_printf("%s takes no further arguments", command);
         int status = usage_error(message);
         g_free(message);
@@ -435,16 +245,6 @@ int main(int argc, char **argv)
         status = command_switch(false);
     else if (!strcmp(command, "status"))
         status = command_status();
-    else if (!strcmp(command, "pause"))
-        status = command_pause(count, arguments);
-    else if (!strcmp(command, "resume"))
-        status = command_resume();
-    else if (!strcmp(command, "check"))
-        status = command_check(count, arguments);
-    else if (!strcmp(command, "words"))
-        status = command_words();
-    else if (!strcmp(command, "stats"))
-        status = command_stats(reset);
     else if (!strcmp(command, "settings"))
         status = command_settings();
     else if (!strcmp(command, "doctor"))
@@ -454,6 +254,6 @@ int main(int argc, char **argv)
     else if (!strcmp(command, "uninstall"))
         status = mute_uninstall();
     else
-        status = command_edit_words(command, count, arguments);
+        status = command_shared(command, count, arguments, reset);
     return status;
 }
