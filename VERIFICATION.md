@@ -60,7 +60,24 @@ IBus session after typing a sentence:
 
 Program sizes from the build machines: x86-64 252, 207 and 277 KB
 (`profanity`, `mute-engine`, `mute-settings`), ARM64 264, 199 and 330 KB. The
-downloads are 342 KB and 343 KB.
+published downloads are 358 KB (x86-64) and 359 KB (ARM64).
+
+### The published release
+
+After v0.4.0 was published, on the same Ubuntu 26.04.1 machine, inside a
+sandbox with a private home folder:
+
+- All four files of the release matched `SHA256SUMS`.
+- The one-line install from the README, fetching the latest release from
+  GitHub, installed Mute 0.4.0. The installed command answered `assume` and
+  `455` "Allowed.", a swear word "Blocked immediately" and `ass` "Blocked when
+  the word ends". `uninstall` removed the app; the cache folder was empty.
+- The released x86-64 programs, built on Ubuntu 24.04, passed the 46
+  installation checks here: installing, switching on through a private
+  `ibus-daemon`, typing through the installed engine, switching off and
+  removing.
+- The ARM64 download was not run after publishing; the same build passed its
+  checks on the ARM64 build machine before it was uploaded.
 
 ### Not checked
 

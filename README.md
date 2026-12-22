@@ -34,7 +34,7 @@ Mute is a small guard for your own typing on Windows and Ubuntu GNOME. When you
 start typing a swear word it blocks the key, removes the word where it can and
 covers the screen for a few seconds. No AI, account, API key, subscription,
 network connection or paid service is needed at runtime. On Linux it is three
-small C programs: a 340 KB download that holds about 1 MiB of its own memory
+small C programs: a 360 KB download that holds about 1 MiB of its own memory
 while it waits.
 
 ## What it does
@@ -331,7 +331,7 @@ Measured on Ubuntu 26.04, x86-64, with the filter waiting for keys:
 
 | | 0.4.0 (C) | 0.3.0 (Python) |
 | --- | --- | --- |
-| Download | 340 KB | 86 KB, plus the system Python it needed |
+| Download | 360 KB | 86 KB, plus the system Python it needed |
 | Installed app | under 1 MB | 0.25 MB of sources, run by Python |
 | Memory of its own while waiting | about 1 MiB | about 17 MiB |
 | Memory counting shared system libraries | about 8 MiB | about 35 MiB |
