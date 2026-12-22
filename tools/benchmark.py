@@ -12,13 +12,13 @@ from mute_profanity.core import Matcher
 
 matcher = Matcher(Settings())
 samples = ("hello", "привет", "assembly", "cucumber", "страхуй", "хулиган", "fuck", "пиздец", "блядь", "f.u.c.k")
-# Exercise the actual per-keystroke path, including intermediate prefixes.
+# Exercise the actual per-keystroke path: the typing verdict on every prefix.
 prefixes = [word[:length] for word in samples for length in range(1, len(word) + 1)]
 iterations = 2000
 start = time.process_time()
 for _ in range(iterations):
     for sample in prefixes:
-        matcher.detect(sample)
+        matcher.typing(sample)
 seconds = time.process_time() - start
 calls = iterations * len(prefixes)
 print(json.dumps({"calls": calls, "cpu_seconds": round(seconds, 3),

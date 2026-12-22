@@ -9,6 +9,9 @@ import tempfile
 import sys
 
 
+UI_LANGUAGES = ("auto", "en", "ru")
+
+
 def config_dir() -> Path:
     if sys.platform == "win32" and not os.environ.get("XDG_CONFIG_HOME"):
         return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "Mute"
@@ -35,6 +38,11 @@ class Settings:
     extra_words: list[str] = field(default_factory=list)
     paused_until: float = 0.0
     instant_trigger: bool = True
+    filter_abbreviations: bool = False
+    erase_blocked: bool = True
+    track_stats: bool = True
+    pause_minutes: int = 5
+    ui_language: str = "auto"
 
 
 def _words(value: object) -> list[str]:
@@ -44,13 +52,17 @@ def _words(value: object) -> list[str]:
                              if isinstance(x, str) and 0 < len(x.strip()) <= 128))
 
 
+def _whole(value: object, default: int, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        value = default
+    return max(low, min(high, value))
+
+
 def validated(data: dict) -> Settings:
     defaults = Settings()
     flags = {key: data[key] if isinstance(data.get(key), bool) else getattr(defaults, key)
-             for key in ("enabled", "instant_trigger", "escalate", "filter_en", "filter_ru", "beep")}
-    seconds = data.get("cooldown_seconds", 8)
-    if isinstance(seconds, bool) or not isinstance(seconds, int):
-        seconds = 8
+             for key in ("enabled", "instant_trigger", "escalate", "filter_en", "filter_ru", "beep",
+                         "filter_abbreviations", "erase_blocked", "track_stats")}
     paused = data.get("paused_until", 0.0)
     try:
         finite_pause = not isinstance(paused, bool) and isinstance(paused, (int, float)) and math.isfinite(paused)
@@ -58,7 +70,10 @@ def validated(data: dict) -> Settings:
         finite_pause = False
     if not finite_pause:
         paused = 0.0
-    return Settings(**flags, cooldown_seconds=max(3, min(60, seconds)),
+    language = data.get("ui_language")
+    return Settings(**flags, cooldown_seconds=_whole(data.get("cooldown_seconds"), 8, 3, 60),
+                    pause_minutes=_whole(data.get("pause_minutes"), 5, 1, 120),
+                    ui_language=language if language in UI_LANGUAGES else "auto",
                     allow_words=_words(data.get("allow_words")),
                     extra_words=_words(data.get("extra_words")),
                     paused_until=max(0.0, paused))

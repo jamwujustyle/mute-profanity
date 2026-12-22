@@ -1,6 +1,12 @@
 import unittest
 
-from mute_profanity.detector import Detector, Match, MAX_SCAN_CHARS, detect
+from mute_profanity.detector import Detector, Match, MAX_SCAN_CHARS, _DEFAULT, detect
+
+
+def _typed_trigger(word):
+    """The typed beginning at which the immediate reaction would fire, if any."""
+    return next((word[:length] for length in range(1, len(word) + 1)
+                 if _DEFAULT.typing(word[:length])), None)
 
 
 class DetectorTests(unittest.TestCase):
@@ -78,6 +84,120 @@ class DetectorTests(unittest.TestCase):
         for word in words:
             with self.subTest(word=word):
                 self.assertIsNone(detect(word))
+
+    def test_numbers_and_identifiers_are_never_words(self):
+        for text in ("455", "361", "381", "3614", "4551234", "45535", "0361", "5361", "3647", "3605",
+                     "a55", "as5", "4ss", "eb1", "EB-1", "5ht", "5-HT", "f49", "fa9", "a55b2c", "A$5",
+                     "4 5 5", "3-6-1", "4.5.5", "12345", "1st", "2nd", "360p", "h264", "x86", "i7",
+                     "b2b", "k8s", "mp3", "7zip", "+7 455 361 38 11", "2024-12-22", "0x455"):
+            with self.subTest(text=text):
+                self.assertIsNone(detect(text))
+                self.assertIsNone(_typed_trigger(text))
+        self.assertTrue(all(detect(str(number)) is None for number in range(20000)))
+
+    def test_digits_still_disguise_letters_inside_real_words(self):
+        self.assert_detected(["sh1t", "5hit", "b1tch", "a55hole", "n1gger", "d1ckhead", "fuck1ng"], "en")
+        self.assert_detected(["п1зда", "6лядь", "p1zda"], "ru")
+
+    def test_symbol_masks_at_either_edge_of_a_word(self):
+        self.assert_detected(["a$$", "@ss", "$hit", "a$$hole", "@$$hole", "sh!t"], "en")
+        for text in ("$5", "5$", "100$", "US$", "A$5", "wow!", "cash$", "me@home", "$$$", "@"):
+            with self.subTest(text=text):
+                self.assertIsNone(detect(text))
+
+    def test_cyrillic_words_are_not_read_as_english_lookalikes(self):
+        for word in ("соск", "соска", "соски", "соскучился", "соскочить", "асс", "ассортимент", "кок"):
+            with self.subTest(word=word):
+                self.assertIsNone(detect(word))
+        # A Latin letter in the word is what makes it a disguise.
+        self.assert_detected(["сосk", "fuсk", "сunt"], "en")
+
+    def test_cyrillic_words_are_not_respelled_into_transliterated_roots(self):
+        for word in ("высшую", "Шуя", "Шуйский", "ошую", "эбби", "Эбигейл", "нашу"):
+            with self.subTest(word=word):
+                self.assertIsNone(detect(word))
+
+    def test_more_innocent_words_found_by_the_dictionary_audit(self):
+        words = [
+            "сухую", "всухую", "насухую", "безухую", "всеблагой", "отсебятина", "несебялюбивый",
+            "сваебойный", "подебоширить", "подебатировать", "педикеб", "агавный", "саговник",
+            "говение", "говенье", "заговенье", "разговение", "Ахернар", "херр", "Херман", "Херцог",
+            "Хёрли", "Херберт", "Херст", "сученый", "сучение", "суккулент", "ссуда", "ссудный",
+            "Уссурийск", "рассудок", "вассал", "пассат", "ссылка", "ссадина", "хулиганить", "Хулио",
+            "барсука", "Сукачёв", "мандарин", "бляшка", "наиболее", "приобрести", "дерматолог",
+            "ebbing", "jobbing", "heebie-jeebies", "Zaheer", "Asuka", "Sasuke", "shui", "Shuichi",
+            "Shuji", "Huizhou", "Huizinga", "Huynh", "huir", "huida", "huevos", "Donahue", "Nahuatl",
+            "sukiyaki", "Fukushima", "Doherty", "Dermot", "dermoid", "xerography", "Kherson",
+            "pussycat", "pussyfoot", "retardant", "prickly", "arsenic", "Scunthorpe's", "shittim",
+            "Jobim", "EBITDA", "SEBI", "assassination", "cumulonimbus", "cocker", "dickey",
+        ]
+        for word in words:
+            with self.subTest(word=word):
+                self.assertIsNone(detect(word))
+                self.assertIsNone(_typed_trigger(word))
+
+    def test_roots_added_or_repaired(self):
+        self.assert_detected([
+            "ссать", "ссал", "ссаный", "ссыт", "ссыкло", "поссать", "нассал", "обоссать", "зассал",
+            "дрочить", "подрочил", "ублюдок", "ублюдки", "выблядок", "пидр", "пидер", "гавно",
+            "сьебался", "подьебка", "йобаный", "дермо", "херь", "херовый", "охереть", "похерил",
+        ], "ru")
+        self.assert_detected(["pidr", "pidor", "pider", "ohuel", "ohuenno", "huilo", "huinya", "sukaaa"], "ru")
+
+    def test_typing_reacts_only_to_settled_matches(self):
+        settled = {"fuck": "fuck", "fucking": "fuck", "motherfucker": "motherfuck", "asshole": "asshole",
+                   "shitty": "shitty", "bitches": "bitch", "cunts": "cunt", "b1tches": "b1tch",
+                   "блядь": "бляд", "пиздец": "пизд", "хуйня": "хуи"[:2] + "й", "ебать": "ебат",
+                   "съебался": "съеб", "херня": "херн", "говно": "говн", "мудак": "мудак",
+                   "pizdec": "pizd", "blyat": "blyat", "nahuya": "nahuya"}
+        for word, trigger in settled.items():
+            with self.subTest(word=word):
+                self.assertEqual(_typed_trigger(word), trigger)
+
+    def test_typing_waits_while_a_word_could_still_be_innocent(self):
+        for word in ("ass", "cock", "dick", "cum", "arse", "prick", "fuk", "sht", "shit", "retard",
+                     "nigga", "fag", "сука", "суки", "бля", "хули", "хер", "педик", "еб", "ссать",
+                     "suka", "hui", "huy", "blya", "ebi", "xer", "herni", "naher", "f**k"):
+            with self.subTest(word=word):
+                self.assertIsNotNone(detect(word), "the finished word is still a match")
+                self.assertIsNone(_typed_trigger(word))
+                for ending in (".", ",", "!", "?", ")"):
+                    self.assertIsNotNone(_DEFAULT.typing(word + ending), "punctuation ends the word")
+
+    def test_typing_judges_only_the_unfinished_last_word(self):
+        self.assertIsNotNone(_DEFAULT.typing("hello,fuck"))
+        self.assertIsNone(_DEFAULT.typing("hello,ass"))
+        self.assertIsNotNone(_DEFAULT.typing("ass,hello"))
+        self.assertIsNone(_DEFAULT.typing("a.s.s"))
+        self.assertIsNotNone(_DEFAULT.typing("f.u.c.k"))
+        self.assertIsNone(_DEFAULT.typing(""))
+        self.assertIsNone(_DEFAULT.typing("hello"))
+
+    def test_abbreviations_are_optional(self):
+        strict = Detector(filter_abbreviations=True)
+        for word, language in (("wtf", "en"), ("STFU", "en"), ("omfg", "en"), ("нах", "ru"), ("пох", "ru"),
+                               ("хз", "ru"), ("пздц", "ru"), ("ёпт", "ru")):
+            with self.subTest(word=word):
+                self.assertIsNone(detect(word))
+                self.assertEqual(strict.detect(word).language, language)
+                self.assertEqual(strict.detect(word).category, "abbreviation")
+                self.assertIsNone(strict.typing(word), "a short form waits for the end of the word")
+        for word in ("находка", "похож", "wtframe", "mofongo", "hz", "nah"):
+            with self.subTest(word=word):
+                self.assertIsNone(strict.detect(word))
+        self.assertIsNone(Detector(filter_abbreviations=True, filter_en=False).detect("wtf"))
+        self.assertIsNone(Detector(filter_abbreviations=True, filter_ru=False).detect("нах"))
+
+    def test_configured_words_with_digits_match_only_as_written(self):
+        detector = Detector(extra_words=["a55", "sh1p"], allow_words=["455"])
+        self.assertIsNotNone(detector.detect("a55"))
+        self.assertIsNotNone(detector.detect("A55"))
+        self.assertIsNone(detector.detect("455"))
+        self.assertIsNone(detector.detect("a555"))
+        self.assertIsNotNone(detector.detect("sh1p"))
+        self.assertIsNotNone(detector.detect("ship"), "a word-like entry also covers its plain spelling")
+        self.assertIsNone(detector.typing("a55"), "an exact custom word waits for its boundary")
+        self.assertIsNotNone(detector.typing("a55 "))
 
     def test_sentences(self):
         self.assertEqual("ru", detect("Привет, ну блядь, опять!").language)
