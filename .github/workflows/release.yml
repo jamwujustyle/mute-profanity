@@ -1,28 +1,120 @@
 name: Publish a release
 
-# Pushing a tag such as v0.4.0 builds the downloads and publishes them with
-# the installer and their checksums. The tag must match the version in
-# mute_profanity/__init__.py and src/core/version.h, and CHANGELOG.md must
-# describe it.
+# Every merge into master that changes the app publishes a release by itself.
+# When the Tests workflow has passed on the merge, tools/prepare-release.py
+# picks the next version from the changelog, writes it and the changelog
+# heading into a commit on master, and tags that commit. The downloads are
+# then built from the tag and published with the installer and their
+# checksums. A merge that only changes documentation, tests or workflows
+# publishes nothing.
+#
+# Pushing a tag such as v0.5.0 by hand still publishes that tag. Running this
+# workflow by hand with a tag builds that tag again and publishes it, for
+# instance after a failed run; with "publish" off it only builds and checks.
 on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [master]
   push:
     tags:
       - 'v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to build, such as v0.5.0. Empty prepares the next release from the branch.
+        required: false
+        type: string
+        default: ''
+      publish:
+        description: Push the release commit and publish. Off only shows what would be released, or builds the tag.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# One release at a time; a run that waits takes up everything merged before it.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  notes:
+  prepare:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ github.ref_name }}
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.tag || github.ref }}
+          fetch-depth: 0
+      - name: Pick the version, or decide that there is nothing to release
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          GIVEN_TAG: ${{ inputs.tag }}
+          PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        run: |
+          set -eu
+          publish=$PUBLISH
+          if [ "$EVENT" = push ]; then
+            tag=$GITHUB_REF_NAME
+          elif [ -n "$GIVEN_TAG" ]; then
+            git rev-parse -q --verify "refs/tags/$GIVEN_TAG" >/dev/null || { echo "::error::There is no tag $GIVEN_TAG"; exit 1; }
+            tag=$GIVEN_TAG
+          else
+            if [ "$publish" = true ]; then
+              if [ "$GITHUB_REF" != refs/heads/master ] && [ "$EVENT" = workflow_dispatch ]; then
+                echo "::error::Releases are published from master only"
+                exit 1
+              fi
+              if [ "$(git rev-parse HEAD)" != "$(git ls-remote origin refs/heads/master | cut -f1)" ]; then
+                echo "::notice::master has moved on since this commit; the run for its newest commit releases it"
+                exit 0
+              fi
+            fi
+            version=$(python3 tools/prepare-release.py)
+            if [ -z "$version" ]; then
+              echo "::notice::Only documentation, tests or check tools changed since the last release; nothing to publish"
+              exit 0
+            fi
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -q -a -m "Release $version"
+            git tag -a "v$version" -m "Mute $version"
+            git show --stat --format='%s' HEAD
+            if [ "$publish" != true ]; then
+              echo "::notice::v$version would be released; nothing was pushed"
+              exit 0
+            fi
+            # Both or neither: a master that moved on meanwhile refuses the push.
+            if ! git push --atomic origin HEAD:refs/heads/master "refs/tags/v$version"; then
+              echo "::notice::master moved on while this ran; the run for its newest commit releases it"
+              exit 0
+            fi
+            tag=v$version
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  notes:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
       - name: Check the tag and write the release notes
         run: python3 tools/release-notes.py "$TAG" --repository "$GITHUB_REPOSITORY" > notes.md
       - uses: actions/upload-artifact@v4
@@ -33,20 +125,24 @@ jobs:
           retention-days: 14
 
   build:
-    needs: notes
+    needs: [prepare, notes]
     uses: ./.github/workflows/build.yml
     with:
       include_linux: true
+      ref: ${{ needs.prepare.outputs.tag }}
 
   publish:
-    needs: build
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
       - uses: actions/download-artifact@v4
         with:
           path: artifacts

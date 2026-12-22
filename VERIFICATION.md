@@ -1,5 +1,45 @@
 # Verification
 
+## 22 December 2026 — releases publish themselves on every merge (unreleased)
+
+The **Publish a release** workflow now also runs after the **Tests** workflow
+passes on `master`, prepares the version with `tools/prepare-release.py`,
+commits and tags it, and builds and publishes the tag. Nothing was published
+while checking it.
+
+### Checks
+
+- `tests/test_prepare_release.py`: 12 tests, passed. They cover which changed
+  files make a release, minor and patch bumps from the changelog headings, the
+  Unreleased section becoming the version, merged pull request titles when
+  the changelog says nothing, the newest tag winning over an older base, a
+  version set by hand, and the workflow following **Tests** by its name. The
+  repository tests run in throwaway git repositories.
+- `python3 -m unittest discover -s tests`: 305 run, all passed; 107 need a
+  display or a private session.
+- The script on a clone of the real history: it picks 0.5.0, moves
+  `__version__`, `MUTE_VERSION` and `MUTE_VERSION_NUMBERS`, and renames
+  `## Unreleased`; `tools/release-notes.py v0.5.0` and
+  `tests/test_release_notes.py` pass on the result.
+- actionlint 1.7.12 on `release.yml`, `build.yml` and `tests.yml`: no findings.
+
+### On GitHub Actions, from the branch, publishing nothing
+
+- Run by hand with no tag and **publish** off: the prepare job found changes
+  since v0.4.0, committed `Release 0.5.0` locally (three files, four lines)
+  and reported "v0.5.0 would be released; nothing was pushed".
+- Run by hand with tag `v0.4.0` and **publish** off: the prepare, notes and
+  all three build jobs checked out `refs/tags/v0.4.0`; both Linux builds,
+  their installation checks ("Mute 0.4.0") and the Windows build passed; the
+  publish job was skipped.
+
+### Not checked before merging
+
+- The run started by a real merge (`workflow_run` after **Tests**), its push
+  to `master` and the publishing: the first one is this change's own merge.
+- Two merges landing while a release runs; the atomic push and the queued
+  run are meant to release both, but this was not provoked.
+
 ## 22 December 2026 — Linux: the settings window's new look (unreleased)
 
 The settings window gains the app's mark with the heading and the version, a

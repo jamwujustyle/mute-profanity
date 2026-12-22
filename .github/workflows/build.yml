@@ -15,6 +15,12 @@ on:
         required: false
         type: boolean
         default: true
+      # The release builds its tag, not the commit that started the run.
+      ref:
+        description: The tag or commit to build; empty builds the commit of the run
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -24,6 +30,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
@@ -58,6 +66,8 @@ jobs:
       ARCHIVE: Mute-Linux-${{ matrix.architecture }}.tar.gz
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install IBus and GTK, their development files and what the checks drive them with
         run: |
           sudo apt-get update
