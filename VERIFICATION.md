@@ -1,5 +1,38 @@
 # Verification
 
+## 22 December 2026 — Linux: the settings window's new look (unreleased)
+
+The settings window gains the app's mark with the heading and the version, a
+status line coloured by the state of the filter, and headings over the groups
+of switches. No setting, text key or saved file changed. Observed on Ubuntu
+26.04.1 (x86-64, GTK 3.24). Nothing was installed or switched on in the
+desktop session.
+
+### Checks
+
+- `make check`: 567 core checks, none failed.
+- `make check-settings`: 28 window checks in a private display, passed; again
+  under AddressSanitizer and UBSan, passed. New: the status line is neutral
+  before the filter is set up, green when its source is active, amber while
+  paused, and neutral again when the filter is switched off.
+- `make check-engine`: 32 checks in a private IBus session, passed. This run
+  is on the merged cooldown page as well.
+- `tools/test-linux.sh`: 46 installation checks, passed.
+- `python3 -m unittest discover -s tests`: 294 run, all passed; 107 need a
+  display or a private session and are covered by the runners above.
+
+### Looked at
+
+- The window in a private X display, light with English texts and dark with
+  Russian texts, and at twice the scale for the pictures in the README, which
+  are retaken.
+
+### Not checked
+
+- A real desktop session, a high-contrast theme, and themes other than the
+  one of the test display.
+- `tools/test-gnome.sh` was not run again: the extension is unchanged.
+
 ## 22 December 2026 — Linux: the new cooldown page (unreleased)
 
 The cooldown page is redrawn in both places it appears: the fallback window of

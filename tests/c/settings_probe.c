@@ -76,6 +76,10 @@ static void describe(mute_buffer *out)
         put_text(out, "title", gtk_window_get_title(GTK_WINDOW(self->window)));
         put_text(out, "subtitle", gtk_header_bar_get_subtitle(GTK_HEADER_BAR(header)));
         put_text(out, "status", gtk_label_get_text(GTK_LABEL(self->status)));
+        GtkStyleContext *banner = gtk_widget_get_style_context(self->status_box);
+        put_text(out, "status_state", gtk_style_context_has_class(banner, "active")   ? "active"
+                                      : gtk_style_context_has_class(banner, "paused") ? "paused"
+                                                                                      : "");
         put_text(out, "message", gtk_label_get_text(GTK_LABEL(self->message)));
         put_text(out, "stats", gtk_label_get_text(GTK_LABEL(self->stats_summary)));
         put_text(out, "test_result", gtk_label_get_text(GTK_LABEL(self->test_result)));
@@ -210,6 +214,9 @@ static gboolean run_command(gchar **fields, guint count)
         return set_value(shown, fields[1], fields[2]);
     } else if (!strcmp(command, "click") && count == 2 && window) {
         return press(shown, fields[1]);
+    } else if (!strcmp(command, "resize") && count == 3 && window) {
+        /* For the pictures in the documentation. */
+        gtk_window_resize(GTK_WINDOW(shown->window), atoi(fields[1]), atoi(fields[2]));
     } else if (!strcmp(command, "refresh") && window) {
         update_status(shown);
     } else if (!strcmp(command, "desktop") && count == 2) {
