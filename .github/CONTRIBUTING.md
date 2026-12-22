@@ -40,7 +40,12 @@ Until a fix is released you can settle the word yourself with
   `mute_profanity/innocent.py` and `src/core/innocent.h` with its own test.
 - Tests must not touch the real desktop. They use temporary home folders, and
   `tests/test_isolation.py` fails when a test writes into the real one.
-- Describe anything a user would notice in [CHANGELOG.md](../CHANGELOG.md).
+- Describe anything a user would notice in [CHANGELOG.md](../CHANGELOG.md),
+  under `## Unreleased` at the top. Merging publishes a release: `### Added`,
+  `### Changed` or `### Removed` raise the minor number (0.4.0 to 0.5.0),
+  anything else the patch number (0.4.0 to 0.4.1).
+  Changes to documentation or tests alone publish nothing. See
+  [BUILDING.md](../BUILDING.md#publishing-a-release).
 
 Every pull request runs all of these on Ubuntu, and the Windows checks on
 Windows.
