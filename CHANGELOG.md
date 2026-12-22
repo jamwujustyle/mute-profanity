@@ -10,7 +10,7 @@ little it takes to run them.
 
 - **Linux: three small compiled programs instead of Python.** The input
   method, the `profanity` command and the settings window are 200 to 330 KB
-  each. The download is about 340 KB and the installed app under 1 MB. Python
+  each. The download is about 360 KB and the installed app under 1 MB. Python
   is no longer needed on Linux.
 - **Far less memory.** At rest the input method holds about 1 MiB of its own
   memory (8 MiB counting the system libraries it shares with other programs),
