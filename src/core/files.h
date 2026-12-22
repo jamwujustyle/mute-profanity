@@ -40,4 +40,12 @@ char *mute_config_dir(void);
 char *mute_config_path(void);
 char *mute_wordlist_dir(void);
 
+#ifdef _WIN32
+#include <wchar.h>
+/* Text between UTF-8, used everywhere in the app, and the UTF-16 of the
+   Windows interfaces. Both results are allocated. */
+wchar_t *mute_wide(const char *text);
+char *mute_narrow(const wchar_t *text);
+#endif
+
 #endif

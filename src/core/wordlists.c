@@ -173,7 +173,8 @@ static void diagnose_file(mute_wordlists *lists, const char *name, const char *p
 static void diagnose_line(mute_wordlists *lists, const char *name, size_t line, const char *problem)
 {
     mute_buffer message = {0};
-    mute_buffer_format(&message, "%s:%zu: %s", name, line, problem);
+    /* Not %zu: the C library of Windows does not know it. */
+    mute_buffer_format(&message, "%s:%lu: %s", name, (unsigned long)line, problem);
     diagnose(lists, message.data);
 }
 
