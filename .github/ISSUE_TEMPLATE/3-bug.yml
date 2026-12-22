@@ -1,0 +1,32 @@
+name: Something else is broken
+description: Installing, the cooldown screen, settings, the terminal commands or anything else.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Ubuntu GNOME
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mute and system version
+      description: What `profanity --version` prints, and your Ubuntu/GNOME or Windows version.
+      placeholder: Mute 0.3.0, Ubuntu 26.04, GNOME 50
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Diagnostics
+      description: On Ubuntu, paste what `profanity doctor` prints. It lists the installed parts, your input sources and the dictionary folder, never typed text. Shorten the folder path if it shows a name you would rather keep private.
+      render: text

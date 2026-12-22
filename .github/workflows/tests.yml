@@ -1,0 +1,38 @@
+name: Tests
+
+# The ordinary checks on every change. Packaging and the release downloads
+# are built by build.yml and release.yml.
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the system libraries the app and its checks use
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-ibus-1.0 ibus gjs
+      - name: Run the ordinary checks with the system Python
+        run: /usr/bin/python3 -m unittest discover -s tests
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - name: Verify Windows policy and interface
+        run: python -m unittest discover -s tests -p "test_windows*.py" -v

@@ -1,0 +1,49 @@
+name: An ordinary word was blocked
+description: The filter reacted to a word, a number or a name that is not a swear word.
+title: "Wrongly blocked: "
+labels: ["false positive"]
+body:
+  - type: input
+    id: typed
+    attributes:
+      label: What you typed
+      description: The whole word, or the letters you had typed when the filter reacted.
+      placeholder: assume
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: What the word check says
+      description: Run `profanity check <word>` and paste what it prints. In a clone, use `/usr/bin/python3 run.py check <word>`.
+      render: text
+  - type: dropdown
+    id: moment
+    attributes:
+      label: When did it react?
+      options:
+        - While I was still typing the word
+        - When the word ended (space, Enter or punctuation)
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Ubuntu GNOME
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mute version
+      description: What `profanity --version` prints, or the release you downloaded.
+      placeholder: 0.3.0
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: The application you were typing in, your keyboard layout, or words on your own lists that might matter.
