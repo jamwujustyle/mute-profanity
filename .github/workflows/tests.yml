@@ -101,8 +101,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32
-      - name: Build the core and policy checks as Windows programs
-        run: make windows-checks
+      - name: Build Mute.exe, and the checks as Windows programs
+        run: |
+          make windows windows-checks
+          ls -l build/windows/*.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-checks
@@ -124,4 +126,13 @@ jobs:
       - name: Run the key-handling policy checks on Windows
         run: |
           .\test-policy.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The probe types and clicks into a window of its own while the guard
+      # runs, works the settings window through its controls, and installs
+      # and removes the app for this throwaway account.
+      - name: Type and click at the real Mute.exe on this desktop
+        env:
+          MUTE_PROBE_SANDBOX: '1'
+        run: |
+          .\mute-probe.exe .\Mute.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
