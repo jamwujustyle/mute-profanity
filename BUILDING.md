@@ -3,34 +3,66 @@
 The application has no network or paid-service requirement at runtime. Build
 dependencies are separate and are not installed by the application.
 
-The Linux app is written in C (`src/core`, `src/linux`). The Windows app is
-still the Python package `mute_profanity`, which is also the reference the C
-core is compared with. On Linux, `run.py` answers only the commands that work
-on the saved files (`check`, `allow`, `block`, `forget`, `words`, `stats`,
-`pause`, `resume`); the app itself is the C programs.
+The app is written in C: `src/core` is shared, `src/linux` holds the Linux
+programs and `src/windows` the Windows one. The Python package
+`mute_profanity` is no part of the app. It is the reference the C code is
+compared with (`make compare`) and the source of the interface texts.
 
-## Windows executable
+## Windows program
 
-Use Windows x64 with Python 3.14 and Tk. Install the pinned build tool:
+`Mute.exe` is cross-compiled on Linux with MinGW-w64; no Windows machine and
+no Python are needed to build it.
 
-```powershell
-python -m pip install PyInstaller==6.22.3
-python tools/build-windows.py
+```bash
+sudo apt install gcc-mingw-w64-x86-64-win32
+make windows                    # build/windows/Mute.exe
+/usr/bin/python3 tools/package-windows.py    # release/Mute-Windows-x64.zip
 ```
 
-The builder creates a windowed, one-file executable and portable ZIP under
-`release/`. The packaged executable
-contains Python and Tk; its users do not need to install Python.
+The one file is the background guard (`Mute.exe engine`), the settings window
+(`Mute.exe`, or `Mute.exe settings`) and the command line. It is linked
+statically and loads only libraries that every Windows 10 and 11 has.
+`tools/package-windows.py` reads the program's headers before it packs: it
+refuses a file that is not a 64-bit windowed Windows program, or that needs a
+library Windows does not have by itself.
 
-The manual **Build downloadable applications** GitHub Actions workflow can build
-Windows and Linux artifacts. It has read-only repository permissions and does
-not publish a release. Running that workflow or publishing its outputs is a
-separate repository action; creating the workflow does not run or publish it.
+| File | What it is |
+| --- | --- |
+| `src/windows/controller.c` | what to do with each key: the policy, with no Windows interface in it |
+| `src/windows/guard.c` | the keyboard and mouse hooks, and the worker thread beside them |
+| `src/windows/overlay.c` | the cooldown screen, one window per monitor |
+| `src/windows/settings.c` | the settings window |
+| `src/windows/setup.c` | the copy for the user, the start at sign-in, the Start-menu entry, `doctor` |
+| `src/windows/main.c` | the command line |
 
-The optional Wine helper builds in an isolated temporary prefix/display. It
-uses official Python and verifies the release checksum before executing the
-installer. Wine smoke tests can catch import/ABI/startup issues, but native
-Windows behavior still needs verification on real Windows hardware.
+The hook thread never touches the disk and never draws. A worker thread
+reads settings and word lists, keeps the counters and owns the cooldown
+screen.
+
+### The Windows checks
+
+```bash
+make windows-checks    # test-core.exe, test-policy.exe and mute-probe.exe in build/windows
+make check-windows WIN_RUN=wine    # the first two, under Wine or on Windows
+```
+
+`test-core.exe` and `test-policy.exe` are the core and policy checks built
+for Windows. `mute-probe.exe PATH\TO\Mute.exe` drives the real program on a
+desktop: it types and clicks into a window of its own while the guard runs,
+works the settings window through its controls, and installs and removes
+the app for the account it runs under. It sends keys and mouse presses to the
+desktop it runs on, so it refuses to start unless `MUTE_PROBE_SANDBOX=1` says
+that this is a throwaway session: a CI machine, or a private Wine prefix on a
+private display. Do not run it on a desktop you are working on.
+
+The **Tests** workflow builds everything on Ubuntu and runs all three on
+`windows-latest` for every pull request.
+
+The **Build downloadable applications** workflow builds the Windows and Linux
+downloads. Its Windows part packs the download on Ubuntu, unpacks it on
+Windows and runs the three checks against that very file; only then is the
+download handed on. It has read-only repository permissions and publishes
+nothing by itself.
 
 ## Publishing a release
 

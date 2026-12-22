@@ -44,8 +44,7 @@ while it waits.
   where the application allows it.
 - **Makes you wait.** A cooldown covers the monitors and blocks normal mouse
   and keyboard input for **8 → 16 → 32 → 60 seconds** on quick repeats, then
-  releases by itself. On Linux no key skips it; on Windows **Ctrl+Shift+F12**
-  still dismisses it and pauses the filter.
+  releases by itself. No key skips it.
 - **Leaves ordinary text alone.** Numbers never trigger it, and neither does a
   word that is still on its way to an ordinary one: `455`, `assume` and `себя`
   pass.
@@ -89,8 +88,8 @@ If one is missing, the installer says so and changes nothing:
 `sudo apt install libgtk-3-0 libibus-1.0-5 ibus`.
 
 **Windows 10/11, 64-bit:** download `Mute-Windows-x64.zip` from the same
-release page, extract it and open **Mute.exe**. No Python installation or
-administrator rights are needed.
+release page, extract it and open **Mute.exe**. It is one small program:
+nothing else has to be installed, and no administrator rights are needed.
 
 [Ubuntu GNOME](#ubuntu-gnome) and [Windows](#windows) below describe each
 platform in detail.
@@ -153,11 +152,11 @@ seven days, and your clean-day record. A quick repeat is labelled as a strike
 and the ring turns from amber to red. With animations switched off in the
 system settings the page stays still and only counts down. It covers the
 monitors and blocks normal mouse/keyboard interaction until it expires. It releases automatically; it does
-not suspend the operating system or its background work. On Linux no key
-dismisses it: it ends by itself, after 60 seconds at most, and pausing the
-filter is a deliberate step, the Pause button in Settings or `profanity pause`.
-On Windows **Ctrl+Shift+F12** still dismisses the cooldown and pauses
-filtering, for five minutes unless you set another length. OS emergency
+not suspend the operating system or its background work. No key dismisses it:
+it ends by itself, after 60 seconds at most, and pausing the filter is a
+deliberate step, the Pause button in Settings or the pause command
+(`profanity pause`, on Windows `Mute.exe pause`). On Windows the page is
+plainer: the heading, the seconds left and a bar that fills. OS emergency
 controls remain available. After five minutes
 without another match, the next penalty returns to its base duration.
 
@@ -180,13 +179,12 @@ it.
   are off by default.
 - **Allowed words** and **My blocked words** are your personal lists.
 - **Progress** shows the counters and can reset them.
-- **Pause length** is used by the Pause button, and by Ctrl+Shift+F12 on
-  Windows.
+- **Pause length** is used by the Pause button and the pause command.
 - **Check a word** shows what the current rules do with any word without
   saving it.
 
-On Windows, pause filtering before entering prohibited vocabulary in the
-Settings editors or the word check.
+On Windows, words typed into Mute's own settings window are not judged, so
+the two lists and the word check can be used while the filter runs.
 
 <br clear="right">
 
@@ -314,26 +312,40 @@ ends (…)` and exits with 1 for a blocked word; it saves nothing.
 
 ## Windows
 
-For Windows 10/11, 64-bit. Use the portable `Mute-Windows-x64.zip` build,
-extract it, and open **Mute.exe**. Click **Start in background**, then close
-Settings. This installs the app for your user, adds a Start-menu shortcut and
-enables startup at sign-in. No Python installation or administrator rights are
-needed for the packaged executable. **Stop filtering** removes automatic
-startup and stops the hooks.
+For Windows 10/11, 64-bit. Download `Mute-Windows-x64.zip`, extract it and
+open **Mute.exe**. Click **Start in background**, then close Settings. This
+copies the program to `%LOCALAPPDATA%\Mute\application`, adds a Start-menu
+shortcut and starts the filter at every sign-in. No administrator rights are
+needed and nothing else is installed: `Mute.exe` is one program of about
+350 KB that uses only what Windows itself has. **Stop filtering** removes the
+automatic start and stops the filter.
 
 To update, stop filtering and close the old Mute windows. Open the new download
 and click **Start in background**. Your settings and dictionaries are kept.
 
-The Windows backend uses native keyboard/mouse hooks and the active keyboard
-layout. It supports Russian/English input without switching to a special input
-method. The source launcher `start-windows.cmd` is also available when Python
-3.14, including Tk, is installed.
+The same file is the command line. In a terminal, in the folder of the
+installed copy:
+
+```powershell
+.\Mute.exe status          # is the filter running
+.\Mute.exe pause 10        # pause for ten minutes; resume ends the pause
+.\Mute.exe check assume    # what the rules do with a word; saves nothing
+.\Mute.exe allow scunthorpe
+.\Mute.exe doctor          # what is installed and what is running
+.\Mute.exe --help          # every command
+```
+
+The filter uses the keyboard and mouse hooks of Windows and the active
+keyboard layout, so Russian and English work without a special input method.
 
 > [!NOTE]
-> The executable is built on a Windows build machine, where its checks pass,
-> but it has not been tried on a real Windows desktop for this release. Wine smoke tests do not replace testing on native Windows, elevated
-> applications, multiple physical monitors and different keyboard layouts. See
-> [Limits](#limits) and [VERIFICATION.md](VERIFICATION.md).
+> Before every release the download is unpacked on a Windows machine at GitHub,
+> where a probe types and clicks at the real program: swear words in English
+> and on a Russian layout, the cooldown, the password field, every control of
+> the settings window, installing and removing. That is not everyday use on a
+> physical PC: a real keyboard, real applications such as browsers,
+> applications running as administrator and several monitors have not been
+> tried. See [Limits](#limits) and [VERIFICATION.md](VERIFICATION.md).
 
 ## How light it is
 
@@ -352,8 +364,13 @@ used no measurable processor time. The settings window is a separate program
 that runs only while it is open, so the part that stays in the background
 never loads GTK.
 
-Windows is still the Python build in this release: a 13.5 MB download that
-carries its own Python. Its C version is the next step.
+On Windows the whole app is one `Mute.exe` of about 350 KB, in a download of
+about 210 KB; until 0.5.0 it was a 13.5 MB download that carried its own
+Python. Measured on a Windows machine at GitHub before the release: the filter
+holds about 2 MiB of its own memory while it waits, under 8 MiB counting the
+system libraries it shares, and it used no measurable processor time in three
+idle seconds. The settings window is the same file started in another role
+and runs only while it is open.
 
 ## Privacy
 
@@ -400,7 +417,7 @@ guard for sensitive fields whose behavior has not been verified.
 ## Building and checks
 
 See [BUILDING.md](BUILDING.md) for building the Linux programs and the Windows
-executable, and [CHANGELOG.md](CHANGELOG.md) for what each version changed. The
+program, and [CHANGELOG.md](CHANGELOG.md) for what each version changed. The
 repository's [VERIFICATION.md](VERIFICATION.md) records observed results and
 limits; it is not required to run a release package.
 
@@ -454,10 +471,9 @@ wget -qO- https://github.com/jamwujustyle/mute-profanity/releases/latest/downloa
 реагирует сразу, без пробела и Enter, но только когда слово уже не может стать
 обычным: числа (`455`), «себя» и «хулиган» проходят, а короткое слово вроде
 «сука» проверяется в конце. Предупреждение — на английском, с отсчётом и
-автоматическим снятием блокировки. В Linux его нельзя закрыть клавишей: оно
+автоматическим снятием блокировки. Его нельзя закрыть клавишей: оно
 снимается само, не позже чем через 60 секунд, а пауза ставится в настройках или
-командой `profanity pause`. В Windows Ctrl+Shift+F12 пока закрывает
-предупреждение и ставит фильтр на паузу (по умолчанию на пять минут). Язык окна настроек —
+командой `profanity pause` (в Windows — `Mute.exe pause`). Язык окна настроек —
 русский или английский, выбирается в настройках.
 
 В GNOME один раз выйдите и войдите в сеанс после установки: это необходимо

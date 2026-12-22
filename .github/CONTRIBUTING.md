@@ -7,8 +7,8 @@ Thanks for helping. This is a small personal project, so the process is light.
 The most useful reports are an ordinary word that got blocked and a swear word
 that got through.
 
-1. Run `profanity check <word>` and copy what it prints; it saves nothing. In
-   a clone, `/usr/bin/python3 run.py check <word>` gives the same answer.
+1. Run `profanity check <word>` (on Windows `Mute.exe check <word>`) and copy
+   what it prints; it saves nothing.
 2. [Open an issue](https://github.com/jamwujustyle/mute-profanity/issues/new/choose)
    with the form that fits.
 
@@ -17,9 +17,10 @@ Until a fix is released you can settle the word yourself with
 
 ## Change the code
 
-- The Linux app is C (`src/core`, `src/linux`) and uses only libc and the
-  system GTK 3, GLib and IBus libraries. The Windows app is Python and uses
-  only the standard library. Please do not add dependencies.
+- The app is C. The Linux programs (`src/core`, `src/linux`) use only libc
+  and the system GTK 3, GLib and IBus libraries; the Windows program
+  (`src/core`, `src/windows`) uses only what Windows itself has. Please do not
+  add dependencies.
 - Run the ordinary checks before opening a pull request:
 
   ```bash

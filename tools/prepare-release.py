@@ -32,7 +32,7 @@ MONTHS = ("January", "February", "March", "April", "May", "June", "July",
 # What never reaches a download, so a change to it alone is no release.
 QUIET_FOLDERS = ("docs/", "tests/", ".github/")
 # The tools that build the downloads; the other tools only check or measure.
-BUILD_TOOLS = ("tools/build-windows.py", "tools/package-linux.py", "tools/package-windows.py")
+BUILD_TOOLS = ("tools/package-linux.py", "tools/package-windows.py")
 MINOR_HEADINGS = re.compile(r"^### (Added|Changed|Removed)\b", re.MULTILINE)
 UNRELEASED = re.compile(r"^## Unreleased[ \t]*$", re.MULTILINE)
 

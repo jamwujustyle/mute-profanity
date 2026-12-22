@@ -19,7 +19,7 @@ REPOSITORY = "jamwujustyle/mute-profanity"
 
 
 def code_version(root: Path = ROOT) -> str:
-    """The version, which the Windows app and the Linux programs must both state."""
+    """The version, which the reference package and the C programs must both state."""
     stated = {}
     for name, pattern in (("mute_profanity/__init__.py", r'^__version__ = "([^"]+)"$'),
                           ("src/core/version.h", r'^#define MUTE_VERSION "([^"]+)"$')):
@@ -65,7 +65,7 @@ wget -qO- {download}/install.sh | sh -s -- --version {tag}
 
 Then `profanity on` starts filtering, or open **Mute** from the applications menu. `profanity uninstall` removes it. To install and turn it on in one go, add `--enable` at the end. The Linux app is three small compiled programs; it needs no Python.
 
-**Windows 10/11, 64-bit**: download `Mute-Windows-x64.zip`, extract it and open `Mute.exe`. No Python or administrator rights are needed. The Windows build is checked with simulated Windows calls only; it has not been tried on a real Windows desktop for this release.
+**Windows 10/11, 64-bit**: download `Mute-Windows-x64.zip`, extract it and open `Mute.exe`, then click **Start in background**. It is one small program that needs nothing else and no administrator rights. Before this release the download was unpacked on a Windows machine at GitHub, where a probe typed and clicked at the real program; everyday use on a physical PC (a real keyboard, browsers, applications running as administrator) has not been tried.
 
 `SHA256SUMS` lists the checksum of every download.
 
