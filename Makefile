@@ -28,10 +28,9 @@ SANITIZE = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -
 	check-linux-sanitize check-settings check-settings-sanitize compare fuzz clean
 all: $(BUILD)/mute-ref $(BUILD)/test-core $(BUILD)/fuzz
 
-# The Linux programs: the input-method engine, and the same engine with a
-# window into its state for tools/test-ibus.sh.
+# The Linux programs, and the probes their checks drive them through.
 linux: $(BUILD)/mute-engine $(BUILD)/engine-probe $(BUILD)/profanity $(BUILD)/mute-settings \
-	$(BUILD)/settings-probe $(BUILD)/modal-probe
+	$(BUILD)/settings-probe $(BUILD)/modal-probe $(BUILD)/component-probe
 
 # The C engine inside a private IBus session: private buses and temporary
 # folders only, never the desktop's own input method.
@@ -64,7 +63,7 @@ check-settings: $(BUILD)/settings-probe
 check-settings-sanitize:
 	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD=$(BUILD)/sanitize CFLAGS="$(SANITIZE)" check-settings
 
-check-engine: $(BUILD)/engine-probe
+check-engine: $(BUILD)/engine-probe $(BUILD)/component-probe
 	MUTE_ENGINE_PROBE=$(BUILD)/engine-probe tools/test-ibus.sh
 
 check-engine-sanitize:
@@ -114,6 +113,10 @@ $(BUILD)/settings-probe: tests/c/settings_probe.c src/linux/settings.c $(CLI_OBJ
 
 $(BUILD)/modal-probe: tests/c/modal_probe.c $(BUILD)/linux/modal.o $(LINUX_HEADERS)
 	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $(IBUS_CFLAGS) $< $(BUILD)/linux/modal.o $(IBUS_LIBS) -lm $(LDFLAGS) -o $@
+
+$(BUILD)/component-probe: tests/c/component_probe.c $(CLI_OBJECTS) $(BUILD)/libmutecore.a $(LINUX_HEADERS)
+	$(CC) $(CSTD) $(WARNINGS) $(CFLAGS) $(IBUS_CFLAGS) $< $(CLI_OBJECTS) $(BUILD)/libmutecore.a \
+		$(IBUS_LIBS) -lm $(LDFLAGS) -o $@
 
 $(BUILD)/engine-probe: tests/c/engine_probe.c src/linux/engine.c $(ENGINE_OBJECTS) $(BUILD)/libmutecore.a \
 		$(CORE_HEADERS) $(LINUX_HEADERS)

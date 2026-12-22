@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Nothing changes for an installed copy.
+
+- The Python implementation of the Linux app is removed from the repository:
+  the input method, the settings window, the installer and `install-linux.sh`.
+  The Python package remains for Windows and as the reference the C core is
+  compared with. On Linux, `run.py` still answers `check`, `allow`, `block`,
+  `forget`, `words`, `stats`, `pause` and `resume`, and points to the C
+  programs for everything else.
+- The engine and window checks run against the C programs only, and the
+  Chrome check drives the C engine. It now also types into a text field of a
+  page: an ordinary word arrives, a swear word starts the cooldown with its
+  last key withheld, and keys are swallowed until the cooldown ends.
+- The GNOME extension no longer knows how to start a Python script for the
+  emergency pause; every installation since 0.4.0 names the program itself.
+
 ## 0.4.0 — 22 December 2026
 
 The Linux app is rebuilt in C so that it stays small. The rules, the settings

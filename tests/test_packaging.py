@@ -163,28 +163,6 @@ class PackagingTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 build_windows.package(root, root)
 
-    @unittest.skipUnless(Path("/usr/bin/python3").is_file() and os.name == "posix", "Linux launcher")
-    def test_linux_launcher_handles_spaces_and_stops_after_install_failure(self):
-        with tempfile.TemporaryDirectory(prefix="Mute's app ") as directory:
-            root = Path(directory)
-            launcher = root / "install-linux.sh"
-            launcher.write_bytes((ROOT / "install-linux.sh").read_bytes())
-            (root / "run.py").write_text(
-                "import os, pathlib, sys\n"
-                "with pathlib.Path(os.environ['MUTE_TEST_LOG']).open('a') as f:\n"
-                "    f.write(sys.argv[1] + '\\n')\n"
-                "raise SystemExit(int(os.environ.get('MUTE_TEST_EXIT', '0')))\n", encoding="utf-8")
-            log = root / "calls.txt"
-            env = dict(os.environ, MUTE_TEST_LOG=str(log))
-            result = subprocess.run(["/bin/sh", str(launcher)], cwd="/", env=env, capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(log.read_text(), "install\nenable\n")
-            log.unlink()
-            env["MUTE_TEST_EXIT"] = "7"
-            result = subprocess.run(["/bin/sh", str(launcher)], cwd="/", env=env, capture_output=True)
-            self.assertEqual(result.returncode, 7)
-            self.assertEqual(log.read_text(), "install\n")
-
 
 if __name__ == "__main__":
     unittest.main()

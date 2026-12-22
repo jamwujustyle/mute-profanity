@@ -4,11 +4,10 @@ Ordinary unittest discovery skips these checks. The runner creates private bus
 sockets and temporary XDG directories, without changing desktop input sources.
 No window, keyboard device or normal user input is used.
 
-The same checks run against either engine. By default the Python engine is
-created inside this process. With ``MUTE_ENGINE_PROBE`` naming the program
-built by ``make linux`` (``build/engine-probe``), the C engine runs as its own
-process and the small classes below read its state over a pipe, under the
-names the checks already use.
+``MUTE_ENGINE_PROBE`` names the program built by ``make linux``
+(``build/engine-probe``): the engine's own source with a question-and-answer
+pipe. The engine runs as its own process, as it does when IBus starts it, and
+the small classes below read its state over that pipe.
 """
 
 from __future__ import annotations
@@ -24,8 +23,9 @@ import traceback
 import unittest
 
 
-_RUN = os.environ.get("MUTE_IBUS_INTEGRATION") == "1"
 _PROBE = os.environ.get("MUTE_ENGINE_PROBE", "")
+_RUN = os.environ.get("MUTE_IBUS_INTEGRATION") == "1" and bool(_PROBE)
+ENGINES = ("mute-en", "mute-ru")
 
 
 class _ProbeCooldown:
@@ -100,7 +100,7 @@ class _ProbeEngine:
 
 
 class _ProbeRuntime:
-    """The C engine in its own process, seen through its question-and-answer pipe."""
+    """The engine in its own process, seen through its question-and-answer pipe."""
 
     def __init__(self, program):
         # GLib and IBus complaints about misuse stop the engine, so they fail the checks.
@@ -112,12 +112,12 @@ class _ProbeRuntime:
         self._engines = {}
         self._matchers = {}
         if self._read() != "ready":
-            raise RuntimeError("The C engine did not start")
+            raise RuntimeError("The engine did not start")
 
     def _read(self):
         line = self.process.stdout.readline()
         if not line:
-            raise RuntimeError(f"The C engine stopped (exit status {self.process.wait()})")
+            raise RuntimeError(f"The engine stopped (exit status {self.process.wait()})")
         return line.rstrip("\n")
 
     def ask(self, question):
@@ -148,7 +148,7 @@ class _ProbeRuntime:
         return status
 
 
-@unittest.skipUnless(_RUN, "Run tools/test-ibus.sh for isolated real-IBus checks")
+@unittest.skipUnless(_RUN, "Run `make check-engine` for isolated real-IBus checks")
 class IBusIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -169,7 +169,6 @@ class IBusIntegration(unittest.TestCase):
         gi.require_version("IBus", "1.0")
         from gi.repository import Gio, GLib, IBus
         from mute_profanity import config
-        from mute_profanity.engine import BUS_NAME, ENGINES, Factory, Runtime
 
         cls.Gio, cls.GLib, cls.IBus, cls.config = Gio, GLib, IBus, config
         cls.callback_errors = []
@@ -179,8 +178,8 @@ class IBusIntegration(unittest.TestCase):
         def callback_error(error_type, error, trace):
             cls.callback_errors.append("".join(traceback.format_exception(error_type, error, trace)))
 
-        # PyGObject otherwise prints virtual-method exceptions and lets the test
-        # continue, which could conceal an adapter lifecycle failure.
+        # PyGObject otherwise prints an exception raised in a callback and lets
+        # the test continue, which could conceal a failed check.
         sys.excepthook = callback_error
         IBus.init()
         cls.bus = IBus.Bus.new()
@@ -195,36 +194,15 @@ class IBusIntegration(unittest.TestCase):
             if discovered[name].get_layout() != layout or discovered[name].get_language() != language:
                 raise AssertionError(f"The discovered {name} has the wrong language or layout")
         cls.context = GLib.MainContext.default()
-        if _PROBE:
-            # The C engine owns the input method's name itself, as it does
-            # when IBus starts it; the daemon finds it through that name.
-            cls.factory = None
-            cls.runtime = _ProbeRuntime(_PROBE)
-            return
-        cls.runtime = Runtime(popup=False)
-        cls.factory = Factory(cls.bus, cls.runtime)
-        if not cls.bus.request_name(BUS_NAME, 0):
-            raise RuntimeError("Cannot own the test input method's private IBus name")
-        component = IBus.Component.new(BUS_NAME, "Isolated Mute integration checks", "0.1",
-                                       "MIT", "", "", "/bin/false", "")
-        for name, language, layout in zip(ENGINES, ("en", "ru"), ("us", "ru")):
-            component.add_engine(IBus.EngineDesc.new(name, name, "Integration test", language,
-                                                   "MIT", "", "", layout))
-        if not cls.bus.register_component(component):
-            raise RuntimeError("Cannot register the isolated test component")
+        # The engine owns the input method's name itself, as it does when
+        # IBus starts it; the daemon finds it through that name.
+        cls.runtime = _ProbeRuntime(_PROBE)
 
     @classmethod
     def tearDownClass(cls):
-        if _PROBE:
-            status = cls.runtime.close()
-            if status:
-                raise AssertionError(f"The C engine ended with exit status {status}")
-            return
-        for engine in tuple(cls.runtime.engines):
-            engine.destroy()
-        cls.factory.destroy()
-        for monitor in cls.runtime.monitors:
-            monitor.cancel()
+        status = cls.runtime.close()
+        if status:
+            raise AssertionError(f"The engine ended with exit status {status}")
         if cls.callback_errors:
             raise AssertionError("Unexpected IBus callback exception:\n" + "\n".join(cls.callback_errors))
 

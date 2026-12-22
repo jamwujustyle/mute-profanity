@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Exercise the Shell modal only on private D-Bus/Xvfb/XDG surfaces.
 #
-# To check the C client of the cooldown as well, build it with `make linux`
-# and name its probe:
-#     MUTE_MODAL_PROBE=build/modal-probe tools/test-gnome.sh
+# The programs' own client of the cooldown is checked through its probe when
+# it is built (`make linux`): build/modal-probe, or the one MUTE_MODAL_PROBE
+# names. Without it only the extension itself is checked.
 set -euo pipefail
 
 task_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ -z "${MUTE_MODAL_PROBE:-}" && -x "$task_root/build/modal-probe" ]]; then
+    MUTE_MODAL_PROBE=$task_root/build/modal-probe
+fi
 if [[ -n "${MUTE_MODAL_PROBE:-}" ]]; then
     MUTE_MODAL_PROBE=$(realpath -- "$MUTE_MODAL_PROBE")
     if [[ ! -x "$MUTE_MODAL_PROBE" ]]; then
@@ -88,7 +91,7 @@ for path in Path("/usr/share/glib-2.0/schemas").iterdir():
 )
 target = temporary / "data/gnome-shell/extensions/mute-profanity@local"
 shutil.copytree(source / "assets/gnome-extension", target)
-(target / "bridge.json").write_text(json.dumps({"entry_path": str(source / "run.py")}))
+(target / "bridge.json").write_text(json.dumps({"entry_path": str(source / "build/stage/bin/profanity")}))
 # Read-only instrumentation exists only in the disposable copy. It checks that
 # the production countdown actually destroys its actor and releases its grab.
 extension = target / "extension.js"

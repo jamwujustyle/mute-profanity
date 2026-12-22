@@ -5,7 +5,9 @@ dependencies are separate and are not installed by the application.
 
 The Linux app is written in C (`src/core`, `src/linux`). The Windows app is
 still the Python package `mute_profanity`, which is also the reference the C
-core is compared with.
+core is compared with. On Linux, `run.py` answers only the commands that work
+on the saved files (`check`, `allow`, `block`, `forget`, `words`, `stats`,
+`pause`, `resume`); the app itself is the C programs.
 
 ## Windows executable
 
@@ -17,7 +19,7 @@ python tools/build-windows.py
 ```
 
 The builder creates a windowed, one-file executable and portable ZIP under
-`release/`. It excludes Linux-only GI/IBus modules. The packaged executable
+`release/`. The packaged executable
 contains Python and Tk; its users do not need to install Python.
 
 The manual **Build downloadable applications** GitHub Actions workflow can build
@@ -152,37 +154,28 @@ settings folder would resolve anywhere else.
 
 ### The engine checks
 
-`tools/test-ibus.sh` starts a private D-Bus and a private `ibus-daemon` with
-temporary folders, and types into a real IBus input context. The same 32
-checks run against both engines:
-
-```bash
-tools/test-ibus.sh                                        # the Python engine
-MUTE_ENGINE_PROBE=build/engine-probe tools/test-ibus.sh   # the C engine
-```
+`tools/test-ibus.sh` (`make check-engine`) starts a private D-Bus and a
+private `ibus-daemon` with temporary folders, and types into a real IBus input
+context: 32 checks.
 
 `build/engine-probe` is the engine's own source built with a question-and-
 answer pipe on standard input (`tests/c/engine_probe.c`), so the checks can
 read the tracked word and the cooldown. `build/mute-engine`, the program that
-will be installed, has none of that.
+is installed, has none of that. The private daemon learns the input methods
+from the component file the installer writes, printed by
+`build/component-probe`.
 
-To measure an engine at rest in the same private session:
+To measure the engine at rest in the same private session:
 
 ```bash
 tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py build/mute-engine
-tools/test-ibus.sh /usr/bin/python3 tools/measure-engine.py /usr/bin/python3 run.py engine --ibus
 ```
 
 ### The window checks
 
-`tools/test-ui.sh` shows the settings window and the cooldown window inside a
-temporary virtual X display (`xvfb-run`) with temporary folders and no session
-bus:
-
-```bash
-tools/test-ui.sh                                           # the Python window
-MUTE_SETTINGS_PROBE=build/settings-probe tools/test-ui.sh  # the C window
-```
+`tools/test-ui.sh` (`make check-settings`) shows the settings window and the
+cooldown window inside a temporary virtual X display (`xvfb-run`) with
+temporary folders and no session bus: 24 checks.
 
 `build/settings-probe` is the settings program's own source built with a
 command pipe on standard input (`tests/c/settings_probe.c`). The checks press
@@ -210,23 +203,23 @@ starts, and the checks refuse to run outside its folder. Do not run
 `build/stage/bin/profanity install`, `on`, `off` or `uninstall` by hand unless
 you mean to change your own desktop.
 
-`MUTE_MODAL_PROBE=build/modal-probe tools/test-gnome.sh` adds the C client of
-the whole-desktop cooldown to the private GNOME Shell check.
+`tools/test-gnome.sh` loads the extension into a private GNOME Shell. When
+`build/modal-probe` exists it also drives the cooldown through the programs'
+own client.
 
 ## Verification
 
 Normal unittest discovery runs portable policy, configuration, dictionary,
-installer and packaging checks. Every pull request and every push to `master`
-runs it on Ubuntu, and the Windows checks on Windows, through
+installer-script and packaging checks. Every pull request and every push to
+`master` runs it on Ubuntu, and the Windows checks on Windows, through
 `.github/workflows/tests.yml`. The same workflow builds the C core with GCC
-and Clang, runs its checks plain and under the memory detectors, and compares
-it with the Python implementation. Platform integration checks opt in
-separately:
+and Clang, runs its checks plain and under the memory detectors, compares it
+with the Python implementation, and runs the engine, window and installation
+checks on the newest Ubuntu and on Ubuntu 24.04. Locally:
 
 ```bash
 python3 -m unittest discover -s tests -v
-bash tools/test-ibus.sh
-bash tools/test-ui.sh
+make check check-engine check-settings check-linux
 bash tools/test-gnome.sh
 ```
 
@@ -245,15 +238,21 @@ python3 tools/audit.py --numbers 1000000
 python3 tools/audit.py --encoding cp1251 russian-forms.txt
 ```
 
-The optional native Chrome autocomplete regression uses a fresh profile and
-private Xvfb/D-Bus/IBus session:
+The optional Chrome check types real key presses into a Chrome that uses the
+engine as its input method, with a fresh profile and a private
+Xvfb/D-Bus/IBus session:
 
 ```bash
+make linux
 /usr/bin/python3 tools/test-chrome.py
 ```
 
-It needs Chrome, XTest and the system Python `gi`/`websocket` modules, and it
-never uses the normal browser profile or desktop input.
+It checks that the address bar still completes and opens an address, and that
+in a text field of a page an ordinary word arrives, a swear word starts the
+cooldown with its last key withheld, keys are swallowed during the cooldown
+and typing continues afterwards. It needs Chrome, XTest and the system Python
+`gi`/`websocket` modules, and it never uses the normal browser profile or
+desktop input.
 
 The display/session runners create private temporary environments; they must not
 be pointed at a normal desktop bus. Windows native-hook smoke tests must likewise
