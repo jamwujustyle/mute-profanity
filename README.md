@@ -357,12 +357,36 @@ carries its own Python. Its C version is the next step.
 
 ## Privacy
 
-Typed text is never logged, saved or transmitted. Only the current bounded word
-is retained and cleared after checking/reset. Saved files contain your settings,
-explicitly added vocabulary and, unless you turn them off, the daily reaction
-counts described above. No word that was typed or blocked is ever stored.
-The cooldown page receives numbers only: the seconds, the strike and the
-counters.
+To catch a word while you type it, Mute has to see every key you press, just as
+a keylogger would. On Linux it does that as an IBus input method; on Windows,
+through low-level keyboard and mouse hooks. Here is what it does with that
+access:
+
+- **What it reads:** key presses, to follow the word being typed. A mouse
+  click, a shortcut or a change of focus ends the word. On Windows the mouse
+  hook also holds back clicks while a cooldown is on screen.
+- **What it skips:** private fields. On Linux, any field that an application
+  marks as private or as something other than free text, such as a password,
+  PIN, number, phone or email field. On Windows, the password fields of
+  standard Windows controls. A password field drawn by a browser looks like
+  any other field to Windows, so there it is not told apart.
+- **What it keeps:** only the word being typed, in memory. It is cleared once
+  the word ends. Typed text is never logged, saved or sent anywhere.
+- **What it saves:** your settings, the words and dictionaries you add and,
+  unless you turn them off, the daily reaction counts described above, as
+  dates and numbers. No word that was typed or blocked is ever stored. The
+  cooldown page gets numbers only: the seconds, the strike and the counters.
+- **No network:** the app opens no network connections. Only the install line
+  downloads anything: the release from this repository, checked against the
+  release's `SHA256SUMS`.
+
+**Windows warnings.** `Mute.exe` is not code-signed, so on the first launch
+SmartScreen may say "Windows protected your PC": choose **More info**, then
+**Run anyway**. Some antivirus programs distrust any program with a keyboard
+hook. The downloads are built from this repository by GitHub Actions; to check
+yours, compare `Get-FileHash Mute-Windows-x64.zip` in PowerShell with the
+line in the release's `SHA256SUMS`.
+
 Idle runtimes block in native event loops. Countdown timers exist only while a
 warning is visible; settings windows have their own short-lived status refresh.
 
@@ -448,7 +472,15 @@ wget -qO- https://github.com/jamwujustyle/mute-profanity/releases/latest/downloa
 нажмёте кнопку запуска в настройках. Для Windows скачайте
 `Mute-Windows-x64.zip` со страницы
 [релиза](https://github.com/jamwujustyle/mute-profanity/releases/latest),
-распакуйте и откройте **Mute.exe**.
+распакуйте и откройте **Mute.exe**. Программа не подписана, поэтому при
+первом запуске SmartScreen может показать «Система Windows защитила ваш
+компьютер»: нажмите «Подробнее», затем «Выполнить в любом случае».
+
+Чтобы поймать слово во время набора, программа видит каждое нажатие клавиши,
+как кейлоггер. Она держит в памяти только набираемое слово, пропускает поля
+паролей (в Windows — только в стандартных окнах, не в браузере), ничего из
+набранного не записывает и не выходит в сеть. Подробности — в разделе
+[Privacy](#privacy).
 
 Окно настроек можно закрыть: фильтр работает отдельно в фоне. По умолчанию он
 реагирует сразу, без пробела и Enter, но только когда слово уже не может стать
