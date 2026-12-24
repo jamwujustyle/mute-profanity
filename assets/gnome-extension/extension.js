@@ -36,9 +36,11 @@ const DESIGN_HEIGHT = 900;
 const CREAM = [0.949, 0.965, 0.949];
 // The ring and the strike label: hotter with every quick repeat.
 const ACCENTS = [[1.000, 0.784, 0.341], [1.000, 0.624, 0.263], [1.000, 0.420, 0.290], [1.000, 0.302, 0.427]];
-// The symbols a comic strip prints instead of a swear word.
-const GLYPHS = '#@$%&!*?';
-const BURST_GLYPHS = 18;
+// The Shell draws these pictures on the processor, in the thread that draws the
+// whole desktop. Smooth shades are painted this many times smaller and
+// stretched by the graphics card, and nothing on the page moves.
+const SHADE_SHRINK = 16;
+const GLOW_SHRINK = 4;
 // What the page says under its title. The count of reactions picks the line,
 // so two in a row never read the same. English on purpose, like the page.
 const LINES = [
@@ -63,15 +65,6 @@ function count(details, name) {
     return Number.isFinite(number) ? Math.max(0, Math.min(1_000_000_000, Math.floor(number))) : 0;
 }
 
-// A repeatable number from 0 to 1 for each seed: the burst needs no random state.
-function noise(seed) {
-    seed = (Math.imul(seed, 747796405) + 2891336453) >>> 0;
-    seed ^= seed >>> 16;
-    seed = Math.imul(seed, 2246822519) >>> 0;
-    seed ^= seed >>> 13;
-    return (seed & 0xffffff) / 16777216;
-}
-
 const CooldownDialog = GObject.registerClass(
 class CooldownDialog extends ModalDialog.ModalDialog {
     _init(details) {
@@ -87,12 +80,10 @@ class CooldownDialog extends ModalDialog.ModalDialog {
             destroyOnClose: true,
         });
         this._timer = 0;
-        this._frames = 0;
         this._deadline = 0;
         this._began = GLib.get_monotonic_time();
         this._maximumDeadline = this._began + MAX_SECONDS * 1_000_000;
         this._shownSeconds = -1;
-        this._started = false;
         this._page = null;
         this._views = [];
         // The plain dialog stays underneath: it is what shows if the page
@@ -110,7 +101,7 @@ class CooldownDialog extends ModalDialog.ModalDialog {
         // Only the countdown releases desktop input.
         this.connect('captured-event', () => Clutter.EVENT_STOP);
         this.connect('destroy', () => {
-            this._stopTimers();
+            this._stopTimer();
             // Whatever happens to the grab, the page never outlives the dialog.
             try {
                 this.popModal();
@@ -140,7 +131,6 @@ class CooldownDialog extends ModalDialog.ModalDialog {
         const tallied = count(details, 'counted') > 0;
         const pick = tallied ? count(details, 'total') : Math.floor(GLib.get_monotonic_time() / 1000);
         const theme = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        this._animated = St.Settings.get().enable_animations;
         this._accent = accent;
 
         // A sibling above the dialog, not a child of it: the dialog's own
@@ -164,9 +154,9 @@ class CooldownDialog extends ModalDialog.ModalDialog {
                 y_expand: true,
             });
             column.layout_manager.orientation = Clutter.Orientation.VERTICAL;
-            const backdrop = new St.DrawingArea({
-                x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height,
-            });
+            const [width, height] = [monitor.width, monitor.height].map(side => Math.ceil(side / SHADE_SHRINK));
+            const backdrop = new St.DrawingArea({x: monitor.x, y: monitor.y, width, height});
+            backdrop.set_scale(monitor.width / width, monitor.height / height);
             backdrop.connect('repaint', area => this._paintBackdrop(area));
             page.add_child(backdrop);
             page.add_child(new St.Bin({
@@ -180,22 +170,17 @@ class CooldownDialog extends ModalDialog.ModalDialog {
                 style: `width: ${px(700)}; height: ${px(350)};`,
             });
             column.add_child(hero);
-            const glyphs = [];
-            for (let index = 0; index < BURST_GLYPHS; index++) {
-                const glyph = new St.Label({
-                    text: GLYPHS[index % GLYPHS.length],
-                    opacity: 0,
-                    x_align: Clutter.ActorAlign.CENTER,
-                    y_align: Clutter.ActorAlign.CENTER,
-                    x_expand: true,
-                    y_expand: true,
-                    style: `font-weight: bold; font-size: ${px(24 + 22 * noise(index * 7 + 5))}; ` +
-                        `color: ${css(index % 3 ? CREAM : accent)};`,
-                });
-                glyph.set_pivot_point(0.5, 0.5);
-                hero.add_child(glyph);
-                glyphs.push(glyph);
-            }
+            const glow = new St.DrawingArea({
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER,
+                x_expand: true,
+                y_expand: true,
+                style: `width: ${px(300 / GLOW_SHRINK)}; height: ${px(300 / GLOW_SHRINK)};`,
+            });
+            glow.set_pivot_point(0.5, 0.5);
+            glow.set_scale(GLOW_SHRINK, GLOW_SHRINK);
+            glow.connect('repaint', area => this._paintGlow(area));
+            hero.add_child(glow);
             const ring = new St.DrawingArea({
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
@@ -203,7 +188,6 @@ class CooldownDialog extends ModalDialog.ModalDialog {
                 y_expand: true,
                 style: `width: ${px(300)}; height: ${px(300)};`,
             });
-            ring.set_pivot_point(0.5, 0.5);
             ring.connect('repaint', area => this._paintRing(area));
             hero.add_child(ring);
             const number = new St.Label({
@@ -213,7 +197,6 @@ class CooldownDialog extends ModalDialog.ModalDialog {
                 y_expand: true,
                 style: `font-weight: bold; font-size: ${px(80)}; color: ${css(CREAM)};`,
             });
-            number.set_pivot_point(0.5, 0.5);
             hero.add_child(number);
 
             const texts = new St.BoxLayout({
@@ -266,7 +249,7 @@ class CooldownDialog extends ModalDialog.ModalDialog {
                     tally.add_child(item);
                 }
             }
-            this._views.push({ring, number, countdown, texts, glyphs, reach: 104 * scale * theme});
+            this._views.push({ring, number, countdown});
         }
         // An empty page would hide the plain dialog behind nothing.
         if (!this._views.length)
@@ -290,27 +273,33 @@ class CooldownDialog extends ModalDialog.ModalDialog {
         }
     }
 
-    // The ring that empties as the cooldown runs, over a glow that swells and
-    // sinks like a slow breath.
+    // The still glow behind the ring.
+    _paintGlow(area) {
+        const cr = area.get_context();
+        try {
+            const [width, height] = area.get_surface_size();
+            const radius = width * 104 / 300, reach = radius * 1.38;
+            const [red, green, blue] = this._accent;
+            const halo = new Cairo.RadialGradient(width / 2, height / 2, radius * 0.4, width / 2, height / 2, reach);
+            halo.addColorStopRGBA(0, red, green, blue, 0.14);
+            halo.addColorStopRGBA(1, red, green, blue, 0);
+            cr.setSource(halo);
+            cr.paint();
+        } finally {
+            cr.$dispose();
+        }
+    }
+
+    // The ring that empties with the seconds: painted once for each of them.
     _paintRing(area) {
         const cr = area.get_context();
         try {
             const [width, height] = area.get_surface_size();
-            const now = GLib.get_monotonic_time();
-            const total = Math.max(1000, this._deadline - this._began);
-            const fraction = Math.max(0, Math.min(1, (this._deadline - now) / total));
-            const elapsed = (now - this._began) / 1_000_000;
-            const breath = this._animated ? 0.5 - 0.5 * Math.cos(2 * Math.PI * elapsed / 5) : 0.5;
+            const total = Math.max(1, (this._deadline - this._began) / 1_000_000);
+            const fraction = Math.max(0, Math.min(1, this._shownSeconds / total));
             const centreX = width / 2, centreY = height / 2;
             const radius = width * 104 / 300, stroke = width * 11 / 300;
             const [red, green, blue] = this._accent;
-            const glow = radius * (1.28 + 0.2 * breath);
-            const halo = new Cairo.RadialGradient(centreX, centreY, radius * 0.4, centreX, centreY, glow);
-            halo.addColorStopRGBA(0, red, green, blue, 0.10 + 0.08 * breath);
-            halo.addColorStopRGBA(1, red, green, blue, 0);
-            cr.setSource(halo);
-            cr.arc(centreX, centreY, glow, 0, 2 * Math.PI);
-            cr.fill();
             cr.setLineWidth(stroke);
             cr.setSourceRGBA(1, 1, 1, 0.10);
             cr.arc(centreX, centreY, radius, 0, 2 * Math.PI);
@@ -333,66 +322,13 @@ class CooldownDialog extends ModalDialog.ModalDialog {
         }
     }
 
-    // The swear word flies apart into symbols, the ring lands, the texts follow.
-    _playEntrance() {
-        for (const view of this._views) {
-            view.glyphs.forEach((glyph, index) => {
-                const angle = (index + 0.8 * noise(index * 3 + 1)) * (2 * Math.PI / BURST_GLYPHS);
-                const distance = view.reach * (1.45 + 1.25 * noise(index * 3 + 2));
-                glyph.opacity = 230;
-                glyph.ease({
-                    translation_x: Math.cos(angle) * distance,
-                    translation_y: Math.sin(angle) * distance * 0.62,
-                    rotation_angle_z: (noise(index * 3 + 3) - 0.5) * 140,
-                    duration: 1250,
-                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                });
-                glyph.ease({
-                    opacity: 0,
-                    delay: 600,
-                    duration: 650,
-                    mode: Clutter.AnimationMode.EASE_IN_QUAD,
-                });
-            });
-            view.ring.set_scale(0.7, 0.7);
-            view.ring.ease({
-                scale_x: 1,
-                scale_y: 1,
-                duration: 400,
-                mode: Clutter.AnimationMode.EASE_OUT_BACK,
-            });
-            view.texts.opacity = 0;
-            view.texts.ease({
-                opacity: 255,
-                delay: 120,
-                duration: 400,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
-        }
-    }
-
     showFor(seconds) {
         this._deadline = Math.min(this._maximumDeadline,
             Math.max(this._deadline, GLib.get_monotonic_time() + seconds * 1_000_000));
         if (!this.open())
             return false;
         this._updateCountdown();
-        if (this._page && !this._started) {
-            this._started = true;
-            try {
-                this._page.show();
-                this._playEntrance();
-                if (this._animated) {
-                    this._frames = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
-                        for (const view of this._views)
-                            view.ring.queue_repaint();
-                        return GLib.SOURCE_CONTINUE;
-                    });
-                }
-            } catch (error) {
-                logError(error, 'Mute cooldown page could not be animated');
-            }
-        }
+        this._page?.show();
         if (!this._timer) {
             this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
                 try {
@@ -415,42 +351,29 @@ class CooldownDialog extends ModalDialog.ModalDialog {
 
     _updateCountdown() {
         const remaining = Math.max(0, Math.ceil((this._deadline - GLib.get_monotonic_time()) / 1_000_000));
-        const text = `Try again in ${remaining} ${remaining === 1 ? 'second' : 'seconds'}.`;
-        this._countdown.text = text;
-        const changed = remaining !== this._shownSeconds;
-        this._shownSeconds = remaining;
-        for (const view of this._views) {
-            view.countdown.text = text;
-            view.number.text = `${remaining}`;
-            if (!this._animated) {
+        // Four looks at the clock a second, but only a new number is drawn.
+        if (remaining !== this._shownSeconds) {
+            this._shownSeconds = remaining;
+            const text = `Try again in ${remaining} ${remaining === 1 ? 'second' : 'seconds'}.`;
+            this._countdown.text = text;
+            for (const view of this._views) {
+                view.countdown.text = text;
+                view.number.text = `${remaining}`;
                 view.ring.queue_repaint();
-            } else if (changed) {
-                // Each new second lands a little larger than it stays.
-                view.number.set_scale(1.14, 1.14);
-                view.number.ease({
-                    scale_x: 1,
-                    scale_y: 1,
-                    duration: 300,
-                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                });
             }
         }
         return remaining > 0;
     }
 
-    _stopTimers() {
+    _stopTimer() {
         if (this._timer) {
             GLib.Source.remove(this._timer);
             this._timer = 0;
         }
-        if (this._frames) {
-            GLib.Source.remove(this._frames);
-            this._frames = 0;
-        }
     }
 
     dismiss() {
-        this._stopTimers();
+        this._stopTimer();
         // Always release the seat before actor destruction, including when
         // open() could not acquire it or the extension is disabled mid-pause.
         try {

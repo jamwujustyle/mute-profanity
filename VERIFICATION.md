@@ -1,5 +1,57 @@
 # Verification
 
+## 24 December 2026 — Linux: the cooldown page without animations (unreleased)
+
+The page that covers the screen made the whole desktop stutter. Both places it
+appears were changed: the GNOME extension and the fallback window of
+`mute-settings`. Observed on Ubuntu 26.04.1 (x86-64, GNOME Shell 50.1, GTK
+3.24). Nothing was installed or switched on in the desktop session.
+
+### Measured
+
+A private headless GNOME Shell on the laptop's own integrated graphics, one
+virtual monitor of 2560x1600 at 240 Hz and 133 % scaling, three cooldowns of
+five to six seconds with each version. A timer in the Shell's main loop
+recorded how long the loop was held up; one frame at 240 Hz lasts 4.2 ms.
+
+| | 0.6.0 | now |
+| --- | --- | --- |
+| Main loop held up for longer than a frame | 90 to 94 % of the time | 3 to 4 % |
+| Longest single hold-up | 507 to 617 ms, in both runs that recorded the moment also in the middle of the cooldown | 72 to 74 ms, when the page opens |
+| Painting the background, each time (median) | 188 to 209 ms | 0.9 to 1.0 ms |
+| Painting the ring, each time (median) | 15 to 25 ms | 2.3 to 2.5 ms |
+| How often the ring was painted | 144 to 275 times | 10 or 11 times |
+
+Opening the page still takes about 0.13 seconds in two parts. In the two runs
+that recorded when each hold-up came, none after that was longer than 14 ms.
+
+### Checks
+
+- `make check`: 565 and 116 core checks, none failed; again under
+  AddressSanitizer and UBSan with the damaged-input run, none failed.
+- `make check-engine` (32), `make check-settings` (28) and `make check-linux`
+  (46): passed; again under AddressSanitizer and UBSan, passed. New: the
+  fallback window is drawn for its seconds, not for frames.
+- `tools/test-gnome.sh` in a private headless GNOME Shell 50.1: passed.
+- `python3 -m unittest discover -s tests`: 239 run, passed; 107 need a display
+  or a private session and are covered by the runners above. New: the
+  extension starts no animation, has one timer of 250 ms, and asks for the
+  ring only when the number changes.
+
+### Looked at
+
+- The extension's page in the headless Shell above and the fallback window at
+  1280x1024: the background and the glow show no blocks or edges from being
+  stretched.
+- The README's demo, recorded again with these programs the way the previous
+  one was: the engine typing into Chrome in a private X display, with sample
+  counters.
+
+### Not checked
+
+- The signed-in desktop session, and several monitors at once.
+- GNOME Shell 46 to 49.
+
 ## 22 December 2026 — Windows: the app in C, and its download (unreleased)
 
 `Mute.exe` is now a C program: the background filter, the settings window and

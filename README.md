@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/demo.gif" width="100%" alt="A message box where “Ugh, the build broke again. What the fuc” is typed. The final k never arrives: the cooldown screen covers the display, with a ring counting down from 8 while the symbols # @ $ % &amp; ! fly out of it, then Watch your language, Find a better one, and three counters: 3 today, 7 in the last 7 days, clean-day record 11. When the ring runs out the message box returns, fuc is deleted and the line ends “What the heck.”">
+  <img src="docs/images/demo.gif" width="100%" alt="A message box where “Ugh, the build broke again. What the fuc” is typed. The final k never arrives: the cooldown screen covers the display, with a ring counting down from 8, Watch your language, Find a better one, and three counters: 3 today, 7 in the last 7 days, clean-day record 11. When the ring runs out the message box returns, fuc is deleted and the line ends “What the heck.”">
 </p>
 
 Mute is a small guard for your own typing on Windows and Ubuntu GNOME. When you
@@ -146,11 +146,11 @@ check there. Paste, application-generated completion and editing existing text
 have separate limits.
 
 **The cooldown** is in English. On Linux the page shows a ring that empties
-as the seconds run out, the swear word flying apart into `#@$%&!`, a line that
-changes with every reaction, and your counters: reactions today, in the last
-seven days, and your clean-day record. A quick repeat is labelled as a strike
-and the ring turns from amber to red. With animations switched off in the
-system settings the page stays still and only counts down. It covers the
+as the seconds run out, a line that changes with every reaction, and your
+counters: reactions today, in the last seven days, and your clean-day record.
+A quick repeat is labelled as a strike and the ring turns from amber to red.
+The page has no animations: it changes once a second, so it costs the desktop
+next to nothing. It covers the
 monitors and blocks normal mouse/keyboard interaction until it expires. It releases automatically; it does
 not suspend the operating system or its background work. No key dismisses it:
 it ends by itself, after 60 seconds at most, and pausing the filter is a

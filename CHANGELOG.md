@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Linux: the cooldown page no longer slows the whole desktop.** GNOME draws
+  the page in the thread that draws everything else, and the page kept that
+  thread busy: the breathing glow and the running ring were painted anew for
+  every frame, and the shaded background was painted at the full size of each
+  monitor. On a 2560x1600 laptop screen at 240 Hz and 133 % scaling the
+  desktop stood still for half a second when the page opened and for most of
+  the cooldown after that. Now the ring moves once a second, together with the
+  number, and the background is painted small and stretched by the graphics
+  card. The animations are gone: the flying symbols, the breathing glow, the
+  landing ring and the pulsing number. The colours, the counters, the strike
+  label and the lines stay. The fallback window of `mute-settings` has changed
+  in the same way. GNOME keeps the old page until you sign out and in again.
+
 ## 0.6.0 — 22 December 2026
 
 ### Changed
