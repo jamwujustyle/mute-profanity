@@ -355,7 +355,6 @@ class SettingsWindow(unittest.TestCase):
         self.assertEqual(state["popup_title"], "Watch your language.")
         self.assertEqual(state["popup_countdown"], "Try again in 1 second.")
         self.assertFalse(state["popup_decorated"])
-        self.assertTrue(state["popup_animated"])
         screenshot = os.environ.get("MUTE_GTK_SCREENSHOT")
         if screenshot:
             time.sleep(0.15)
@@ -403,18 +402,12 @@ class SettingsWindow(unittest.TestCase):
         # A repeat that is no longer than the base wait is a strike without the note.
         self.assertEqual(self.probe("popup", 8, 3)["popup_strike"], "STRIKE 3")
 
-    def test_cooldown_without_animations_still_counts_down_and_closes(self):
-        folder = Path(self.folder) / "gtk-3.0"
-        folder.mkdir()
-        (folder / "settings.ini").write_text("[Settings]\ngtk-enable-animations=0\n", encoding="utf-8")
-        still = self.start()
-        state = still("popup", 0.5)
-        self.assertFalse(state["popup_animated"])
-        self.assertEqual(state["popup_countdown"], "Try again in 1 second.")
-        deadline = time.monotonic() + 5
-        while not still("state")["popup_closed"]:
-            self.assertLess(time.monotonic(), deadline, "the still cooldown did not close")
-            time.sleep(0.01)
+    def test_cooldown_is_drawn_for_its_seconds_and_not_for_frames(self):
+        self.probe("popup", 3)
+        state = self.wait_for(lambda state: state["popup_countdown"] == "Try again in 1 second.", "the last second")
+        # Once for each number, and a few times while the window finds its place.
+        self.assertGreaterEqual(state["popup_draws"], 3)
+        self.assertLess(state["popup_draws"], 12)
 
     def lines(self) -> list[str]:
         """The lines of the cooldown page, from the program's own table."""

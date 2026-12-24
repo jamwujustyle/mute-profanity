@@ -152,6 +152,17 @@ equal(calls.unexports, 1, 'transport must still be unexported');
         self.assertIn("new St.Widget({visible: false,", source)
         self.assertIn("throw new Error('there is no monitor to draw on');", source)
 
+    def test_the_page_is_still_and_its_shades_are_painted_small(self):
+        # The Shell paints it in the thread that draws the whole desktop: a
+        # picture for every frame, or one the size of the monitor, stops it.
+        source = (ASSETS / "extension.js").read_text()
+        for absent in (".ease(", "AnimationMode", "new-frame", "Clutter.Timeline"):
+            self.assertNotIn(absent, source)
+        self.assertEqual(re.findall(r"timeout_add\(GLib\.PRIORITY_DEFAULT, (\d+)", source), ["250"])
+        self.assertEqual(source.count("queue_repaint()"), 1)
+        self.assertRegex(source, r"if \(remaining !== this\._shownSeconds\) \{[^}]*\$\{[\s\S]*?queue_repaint\(\)")
+        self.assertIn("Math.ceil(side / SHADE_SHRINK)", source)
+
     def test_both_cooldown_pages_say_the_same_lines(self):
         window = (ROOT / "src/linux/settings.c").read_text(encoding="utf-8")
         table = window.split("static const char *const COOLDOWN_LINES[] = {", 1)[1].split("};", 1)[0]
@@ -174,7 +185,6 @@ equal(count({today: 5e12}, 'today'), 1000000000, 'never beyond the limit');
 equal(count({today: 2.9}, 'today'), 2, 'whole');
 equal(count({}, 'today'), 0, 'missing');
 equal(count(undefined, 'today'), 0, 'no details at all');
-equal(noise(1) >= 0 && noise(1) < 1 && noise(1) === noise(1) && noise(1) !== noise(2), true, 'repeatable noise');
 ''')
 
     def test_extension_is_valid_gjs_es_module_syntax(self):

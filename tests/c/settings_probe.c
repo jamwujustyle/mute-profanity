@@ -15,6 +15,16 @@
 
 static Preferences *shown;
 static Intervention *popup;
+static int popup_draws;   /* how often its ring was drawn */
+
+static gboolean popup_drawn(GtkWidget *widget, cairo_t *cr, gpointer data)
+{
+    (void)widget;
+    (void)cr;
+    (void)data;
+    popup_draws++;
+    return FALSE;
+}
 static mute_desktop_code fake_code = MUTE_DESKTOP_REQUIRES_LOAD;
 static gboolean fake_modal, finished;
 static gchar **fake_command;
@@ -120,7 +130,7 @@ static void describe(mute_buffer *out)
             if (popup->tallied)
                 mute_buffer_format(out, "\"popup_tally\": [%ld, %ld, %ld], ", popup->tally[0], popup->tally[1],
                                    popup->tally[2]);
-            put_flag(out, "popup_animated", popup->animated);
+            mute_buffer_format(out, "\"popup_draws\": %d, ", popup_draws);
             put_flag(out, "popup_decorated", gtk_window_get_decorated(GTK_WINDOW(popup->surfaces[0])));
         }
     }
@@ -228,6 +238,8 @@ static gboolean run_command(gchar **fields, guint count)
         fake_command = g_strdupv(fields + 1);
     } else if (!strcmp(command, "popup") && (count == 2 || count == 3)) {
         popup = show_intervention(g_ascii_strtod(fields[1], NULL), count == 3 ? atoi(fields[2]) : 1);
+        popup_draws = 0;
+        g_signal_connect(popup->heroes[0], "draw", G_CALLBACK(popup_drawn), NULL);
     } else if (!strcmp(command, "popup-key") && count == 3 && popup && !popup->closed) {
         GdkEventKey event;
         memset(&event, 0, sizeof(event));

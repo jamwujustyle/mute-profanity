@@ -793,7 +793,7 @@ static Preferences *preferences_new(gboolean playground)
 
 /* ---- the cooldown window, used where the Shell extension is absent ---- */
 
-enum { MAX_SURFACES = 16, BURST_GLYPHS = 18 };
+enum { MAX_SURFACES = 16 };
 
 /* What the page says under its title. The count of reactions picks the line,
    so two in a row never read the same. English on purpose, like the page. */
@@ -811,42 +811,34 @@ static const char *const COOLDOWN_LINES[] = {
 static const double COOLDOWN_ACCENTS[][3] = {
     {1.000, 0.784, 0.341}, {1.000, 0.624, 0.263}, {1.000, 0.420, 0.290}, {1.000, 0.302, 0.427}};
 static const double COOLDOWN_CREAM[3] = {0.949, 0.965, 0.949};
-/* The symbols a comic strip prints instead of a swear word. */
-static const char COOLDOWN_GLYPHS[] = "#@$%&!*?";
-static const double BURST_SECONDS = 1.25, POP_SECONDS = 0.4, FADE_DELAY = 0.12, FADE_SECONDS = 0.4;
-/* One slow breath of the glow behind the ring, in seconds. */
-static const double BREATH_SECONDS = 5;
 
 typedef struct {
-    GtkWidget *surfaces[MAX_SURFACES], *countdowns[MAX_SURFACES], *heroes[MAX_SURFACES], *texts[MAX_SURFACES];
+    GtkWidget *surfaces[MAX_SURFACES], *countdowns[MAX_SURFACES], *heroes[MAX_SURFACES];
     GtkWidget *line, *strike;        /* on the first surface, for the checks */
     double scales[MAX_SURFACES];
     int count, strikes;
-    gboolean tallied, animated;
+    gboolean tallied;
     long tally[3];                   /* today, the last seven days, the longest clean run */
-    double start, deadline, duration;
+    double deadline, duration;
+    long shown;                      /* the seconds on the page now */
     guint timer;
     gboolean closed;
     GdkSeat *seat;
 } Intervention;
 
-static void countdown_text(Intervention *self, double remaining)
+/* Nothing on the page moves by itself: it is drawn again only for a new number. */
+static void countdown_show(Intervention *self, double remaining)
 {
     long count = (long)ceil(remaining > 0 ? remaining : 0);
+    if (count == self->shown)
+        return;
+    self->shown = count;
     gchar *text = g_strdup_printf("Try again in %ld %s.", count, count == 1 ? "second" : "seconds");
-    for (int index = 0; index < self->count; index++)
+    for (int index = 0; index < self->count; index++) {
         gtk_label_set_text(GTK_LABEL(self->countdowns[index]), text);
+        gtk_widget_queue_draw(self->heroes[index]);
+    }
     g_free(text);
-}
-
-/* A repeatable number from 0 to 1 for each seed: the burst needs no random state. */
-static double unit_noise(unsigned seed)
-{
-    seed = seed * 747796405u + 2891336453u;
-    seed ^= seed >> 16;
-    seed *= 2246822519u;
-    seed ^= seed >> 13;
-    return (seed & 0xffffffu) / 16777216.0;
 }
 
 /* Bold text of the given pixel size with its ink centred on the current point. */
@@ -866,8 +858,7 @@ static void hero_text(cairo_t *cr, GtkWidget *area, const char *text, double siz
     g_object_unref(layout);
 }
 
-/* The ring that empties as the cooldown runs, the seconds inside it, and for
-   the first moment the swear word flying apart into symbols. */
+/* The ring that empties with the seconds, over a still glow, and the seconds inside it. */
 static gboolean hero_draw(GtkWidget *area, cairo_t *cr, gpointer data)
 {
     Intervention *self = data;
@@ -875,60 +866,25 @@ static gboolean hero_draw(GtkWidget *area, cairo_t *cr, gpointer data)
     for (int index = 0; index < self->count; index++)
         if (self->heroes[index] == area)
             scale = self->scales[index];
-    double now = mute_monotonic(), elapsed = now - self->start, remaining = self->deadline - now;
-    remaining = remaining > 0 ? remaining : 0;
-    double fraction = remaining / self->duration;
+    double fraction = self->shown / self->duration;
     fraction = fraction > 1 ? 1 : fraction;
     double cx = gtk_widget_get_allocated_width(area) / 2.0, cy = gtk_widget_get_allocated_height(area) / 2.0;
     double radius = 104 * scale, stroke = 11 * scale;
     int heat = self->strikes < 1 ? 0 : self->strikes > 4 ? 3 : self->strikes - 1;
     const double *accent = COOLDOWN_ACCENTS[heat];
 
-    /* A glow that swells and sinks like a slow breath. */
-    double breath = self->animated ? 0.5 - 0.5 * cos(2 * G_PI * elapsed / BREATH_SECONDS) : 0.5;
-    double glow = radius * (1.28 + 0.2 * breath);
+    double glow = radius * 1.38;
     cairo_pattern_t *halo = cairo_pattern_create_radial(cx, cy, radius * 0.4, cx, cy, glow);
-    cairo_pattern_add_color_stop_rgba(halo, 0, accent[0], accent[1], accent[2], 0.10 + 0.08 * breath);
+    cairo_pattern_add_color_stop_rgba(halo, 0, accent[0], accent[1], accent[2], 0.14);
     cairo_pattern_add_color_stop_rgba(halo, 1, accent[0], accent[1], accent[2], 0);
     cairo_set_source(cr, halo);
     cairo_arc(cr, cx, cy, glow, 0, 2 * G_PI);
     cairo_fill(cr);
     cairo_pattern_destroy(halo);
 
-    if (self->animated && elapsed < BURST_SECONDS) {
-        double progress = elapsed / BURST_SECONDS, travel = 1 - pow(1 - progress, 3);
-        double fade = progress < 0.5 ? 1 : 1 - (progress - 0.5) / 0.5;
-        /* The shock of the block, then the pieces of the word. */
-        cairo_set_line_width(cr, 2 * scale);
-        cairo_set_source_rgba(cr, accent[0], accent[1], accent[2], 0.4 * (1 - progress));
-        cairo_arc(cr, cx, cy, radius * (1 + 0.55 * travel), 0, 2 * G_PI);
-        cairo_stroke(cr);
-        for (unsigned index = 0; index < BURST_GLYPHS; index++) {
-            double angle = (index + 0.8 * unit_noise(index * 3 + 1)) * (2 * G_PI / BURST_GLYPHS);
-            double reach = radius * (1.45 + 1.25 * unit_noise(index * 3 + 2));
-            double distance = radius * 0.2 + (reach - radius * 0.2) * travel;
-            const double *colour = index % 3 ? COOLDOWN_CREAM : accent;
-            const char glyph[2] = {COOLDOWN_GLYPHS[index % (sizeof(COOLDOWN_GLYPHS) - 1)], '\0'};
-            cairo_save(cr);
-            /* A wide, flat burst: the page has more room beside the ring than above it. */
-            cairo_translate(cr, cx + cos(angle) * distance, cy + sin(angle) * distance * 0.62);
-            cairo_rotate(cr, (unit_noise(index * 3 + 3) - 0.5) * 2.4 * travel);
-            cairo_set_source_rgba(cr, colour[0], colour[1], colour[2], 0.9 * fade);
-            cairo_move_to(cr, 0, 0);
-            hero_text(cr, area, glyph, (24 + 22 * unit_noise(index * 7 + 5)) * scale);
-            cairo_restore(cr);
-        }
-    }
-
-    /* The ring lands with a small overshoot. */
-    double pop = 1;
-    if (self->animated && elapsed < POP_SECONDS) {
-        double back = elapsed / POP_SECONDS - 1;
-        pop = 0.7 + 0.3 * (1 + 2.70158 * back * back * back + 1.70158 * back * back);
-    }
     cairo_set_line_width(cr, stroke);
     cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
-    cairo_arc(cr, cx, cy, radius * pop, 0, 2 * G_PI);
+    cairo_arc(cr, cx, cy, radius, 0, 2 * G_PI);
     cairo_stroke(cr);
     if (fraction > 0) {
         /* Time eats the ring clockwise from twelve o'clock. */
@@ -936,42 +892,20 @@ static gboolean hero_draw(GtkWidget *area, cairo_t *cr, gpointer data)
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_width(cr, stroke * 2.4);
         cairo_set_source_rgba(cr, accent[0], accent[1], accent[2], 0.16);
-        cairo_arc(cr, cx, cy, radius * pop, from, to);
+        cairo_arc(cr, cx, cy, radius, from, to);
         cairo_stroke(cr);
         cairo_set_line_width(cr, stroke);
         cairo_set_source_rgb(cr, accent[0], accent[1], accent[2]);
-        cairo_arc(cr, cx, cy, radius * pop, from, to);
+        cairo_arc(cr, cx, cy, radius, from, to);
         cairo_stroke(cr);
     }
 
-    /* Each new second lands a little larger than it stays. */
-    long count = (long)ceil(remaining);
-    double since = count - remaining, pulse = 1;
-    if (self->animated && since < 0.3)
-        pulse = 1 + 0.14 * (1 - since / 0.3) * (1 - since / 0.3);
-    gchar *number = g_strdup_printf("%ld", count);
+    gchar *number = g_strdup_printf("%ld", self->shown);
     cairo_set_source_rgb(cr, COOLDOWN_CREAM[0], COOLDOWN_CREAM[1], COOLDOWN_CREAM[2]);
     cairo_move_to(cr, cx, cy);
-    hero_text(cr, area, number, 80 * scale * pop * pulse);
+    hero_text(cr, area, number, 80 * scale);
     g_free(number);
     return FALSE;
-}
-
-/* The texts arrive a moment after the ring. */
-static void intervention_fade(Intervention *self)
-{
-    double shown = self->animated ? (mute_monotonic() - self->start - FADE_DELAY) / FADE_SECONDS : 1;
-    shown = shown < 0 ? 0 : shown > 1 ? 1 : shown;
-    for (int index = 0; index < self->count; index++)
-        gtk_widget_set_opacity(self->texts[index], shown);
-}
-
-static gboolean hero_frame(GtkWidget *area, GdkFrameClock *clock, gpointer data)
-{
-    (void)clock;
-    intervention_fade(data);
-    gtk_widget_queue_draw(area);
-    return G_SOURCE_CONTINUE;
 }
 
 static void intervention_close(Intervention *self)
@@ -1003,11 +937,7 @@ static gboolean intervention_tick(gpointer data)
         intervention_close(self);
         return G_SOURCE_REMOVE;
     }
-    countdown_text(self, remaining);
-    /* With animations switched off nothing else redraws the ring. */
-    if (!self->animated)
-        for (int index = 0; index < self->count; index++)
-            gtk_widget_queue_draw(self->heroes[index]);
+    countdown_show(self, remaining);
     return G_SOURCE_CONTINUE;
 }
 
@@ -1102,9 +1032,8 @@ static Intervention *intervention_new(double seconds, int strikes)
     gsize pick = self->tallied ? (gsize)summary.total : (gsize)(g_get_monotonic_time() / 1000);
     const char *line = COOLDOWN_LINES[pick % G_N_ELEMENTS(COOLDOWN_LINES)];
     gchar *strike = self->strikes > 1 ? g_strdup_printf("STRIKE %d%s", self->strikes, longer ? "  ·  LONGER WAIT" : "") : NULL;
-    g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &self->animated, NULL);
-    self->start = mute_monotonic();
-    self->deadline = self->start + seconds;
+    self->shown = -1;
+    self->deadline = mute_monotonic() + seconds;
     self->duration = seconds > 0.001 ? seconds : 0.001;
     int monitors = gdk_display_get_n_monitors(display);
     self->count = monitors < 1 ? 1 : monitors > MAX_SURFACES ? MAX_SURFACES : monitors;
@@ -1148,12 +1077,9 @@ static Intervention *intervention_new(double seconds, int strikes)
         gtk_widget_set_size_request(hero, (int)(700 * scale), (int)(350 * scale));
         gtk_widget_set_halign(hero, GTK_ALIGN_CENTER);
         g_signal_connect(hero, "draw", G_CALLBACK(hero_draw), self);
-        if (self->animated)
-            gtk_widget_add_tick_callback(hero, hero_frame, self, NULL);
         gtk_box_pack_start(GTK_BOX(content), hero, FALSE, FALSE, 0);
 
         GtkWidget *texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, (int)(14 * scale));
-        self->texts[index] = texts;
         gtk_box_pack_start(GTK_BOX(content), texts, FALSE, FALSE, 0);
         if (strike) {
             GtkWidget *label = page_label(strike, 12 * scale, TRUE, 1.4 * scale, NULL);
@@ -1190,8 +1116,7 @@ static Intervention *intervention_new(double seconds, int strikes)
     }
     g_free(strike);
     g_signal_connect(self->surfaces[0], "map-event", G_CALLBACK(intervention_mapped), self);
-    countdown_text(self, seconds);
-    intervention_fade(self);
+    countdown_show(self, seconds);
     self->timer = g_timeout_add(200, intervention_tick, self);
     return self;
 }
